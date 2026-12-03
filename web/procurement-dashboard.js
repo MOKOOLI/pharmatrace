@@ -63,6 +63,7 @@
       const response=await api("/business/procurement/supplier-intelligence");
       const data=await response.json(); state.suppliers=data.suppliers||[]; renderMetrics(data.totals||{}); renderRows();
       await loadStockRisk();
+      await loadSupplierConcentration();
       $("updated-at").textContent=new Date().toLocaleString("fa-IR"); $("connection-label").textContent="داده‌ها به‌روز";
       if(state.selected) renderDetail(state.selected,false);
     } catch(error) { showError(error.message); if(error.message.includes("دوباره وارد شوید")) logout(); }
@@ -90,6 +91,31 @@
       error.textContent=error.message;error.hidden=false;
       $("stock-risk-rows").replaceChildren();
       const tr=el("tr");const td=el("td","empty","داده ریسک موجودی در دسترس نیست.");td.colSpan=9;tr.append(td);$("stock-risk-rows").append(tr);
+    }
+  }
+  async function loadSupplierConcentration() {
+    const error=$("concentration-error");error.hidden=true;error.textContent="";
+    try {
+      const response=await api("/business/procurement/supplier-concentration?window_days=365");
+      const data=await response.json();
+      $("single-source-count").textContent=number(data.single_source_products);
+      $("high-concentration-count").textContent=number(data.high_concentration_products);
+      $("products-analyzed-count").textContent=number(data.products_analyzed);
+      $("concentration-updated").textContent="بازه: "+number(data.window_days)+" روز";
+      const body=$("concentration-rows");body.replaceChildren();
+      if(!(data.products||[]).length){const tr=el("tr");const td=el("td","empty","برای این بازه سابقه سفارش واجد شرایطی ثبت نشده است.");td.colSpan=6;tr.append(td);body.append(tr);return;}
+      const riskLabels={single_source:"تک‌منبعی",high_concentration:"تمرکز بالا",moderate_concentration:"تمرکز متوسط",diversified:"متنوع"};
+      (data.products||[]).forEach(p=>{
+        const tr=el("tr");
+        const risk=el("span","pill "+(p.risk_level==="single_source"||p.risk_level==="high_concentration"?"warning":"neutral"),riskLabels[p.risk_level]||p.risk_level);
+        const alternatives=(p.alternative_suppliers_with_recent_order_history||[]).map(s=>s.supplier_name+" ("+s.supplier_id+")").join("، ")||"ثبت نشده";
+        [el("td","",p.product_name),el("td",""),el("td","",p.leading_supplier_name||"—"),el("td","coverage",p.leading_supplier_share_percent==null?"—":number(p.leading_supplier_share_percent)+"٪"),el("td","",number(p.qualified_supplier_count_with_recent_order_history)),el("td","",alternatives)].forEach(td=>tr.append(td));
+        tr.children[1].append(risk);body.append(tr);
+      });
+    } catch(error) {
+      error.textContent=error.message;error.hidden=false;
+      $("concentration-rows").replaceChildren();
+      const tr=el("tr");const td=el("td","empty","تحلیل وابستگی تأمین در دسترس نیست.");td.colSpan=6;tr.append(td);$("concentration-rows").append(tr);
     }
   }
   function renderDetail(id,scroll=true) {
