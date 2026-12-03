@@ -36,14 +36,15 @@
     const q=$("search").value.trim().toLocaleLowerCase(), qualification=$("qualification-filter").value;
     const filtered=state.suppliers.filter(s=>(!qualification||s.qualification_status===qualification)&&(!q||(s.legal_name+" "+s.supplier_id+" "+(s.license_ref||"")).toLocaleLowerCase().includes(q)));
     const body=$("supplier-rows"); body.replaceChildren();
-    if(!filtered.length){const tr=el("tr");const td=el("td","empty","تأمین‌کننده‌ای با این فیلتر پیدا نشد.");td.colSpan=8;tr.append(td);body.append(tr);return;}
+    if(!filtered.length){const tr=el("tr");const td=el("td","empty","تأمین‌کننده‌ای با این فیلتر پیدا نشد.");td.colSpan=9;tr.append(td);body.append(tr);return;}
     filtered.forEach(s=>{
       const tr=el("tr");tr.tabIndex=0;tr.setAttribute("role","button");tr.setAttribute("aria-label","مشاهده تأمین‌کننده "+s.legal_name);
       const name=el("td");name.append(el("strong","",s.legal_name),el("small","",s.supplier_id));
       const qual=el("td");qual.append(statusPill(s.qualification_status));
       const count=Object.values(s.purchase_order_status_counts||{}).reduce((a,b)=>a+Number(b||0),0);
       const benchmark=(s.same_product_currency_price_comparisons||[]).length;
-      [name,qual,el("td","",number(count)),el("td","",number(s.ordered_units)),el("td","",number(s.received_units)),el("td","",number(s.outstanding_units)),el("td","coverage",s.unit_receipt_completion_percent==null?"—":number(s.unit_receipt_completion_percent)+"٪"),el("td","",number(benchmark)+" محصول")].forEach(td=>tr.append(td));
+      const delivery=s.delivery_performance||{};
+      [name,qual,el("td","",number(count)),el("td","",number(s.ordered_units)),el("td","",number(s.received_units)),el("td","",number(s.outstanding_units)),el("td","coverage",s.unit_receipt_completion_percent==null?"—":number(s.unit_receipt_completion_percent)+"٪"),el("td","coverage",delivery.on_time_delivery_percent==null?"—":number(delivery.on_time_delivery_percent)+"٪"),el("td","",number(benchmark)+" محصول")].forEach(td=>tr.append(td));
       tr.addEventListener("click",()=>renderDetail(s.supplier_id));
       tr.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();renderDetail(s.supplier_id);}});
       body.append(tr);
@@ -70,7 +71,7 @@
     const s=state.suppliers.find(x=>x.supplier_id===id); if(!s)return; state.selected=id;
     $("detail-title").textContent=s.legal_name+" — "+(labels[s.qualification_status]||s.qualification_status);
     $("detail-license").textContent="شناسه: "+s.supplier_id+"  |  مجوز ثبت‌شده: "+(s.license_ref||"ثبت نشده");
-    const stats=[["سفارش‌های خرید",s.purchase_order_count],["واحدهای سفارش",s.ordered_units],["واحدهای دریافت‌شده",s.received_units],["واحدهای باقی‌مانده",s.outstanding_units],["درصد تکمیل دریافت",s.unit_receipt_completion_percent==null?"—":number(s.unit_receipt_completion_percent)+"٪"],["محصول دارای مقایسه قیمت",(s.same_product_currency_price_comparisons||[]).length]];
+    const stats=[["سفارش‌های خرید",s.purchase_order_count],["واحدهای سفارش",s.ordered_units],["واحدهای دریافت‌شده",s.received_units],["واحدهای باقی‌مانده",s.outstanding_units],["درصد تکمیل دریافت",s.unit_receipt_completion_percent==null?"—":number(s.unit_receipt_completion_percent)+"٪"],["تحویل به‌موقع",s.delivery_performance?.on_time_delivery_percent==null?"—":number(s.delivery_performance.on_time_delivery_percent)+"٪"],["سفارش‌های معوق",s.delivery_performance?.overdue_open_order_count??0],["واحدهای معوق",s.delivery_performance?.overdue_open_units??0],["محصول دارای مقایسه قیمت",(s.same_product_currency_price_comparisons||[]).length]];
     const metrics=$("detail-metrics");metrics.replaceChildren();stats.forEach(([label,value])=>{const box=el("div","detail-stat");box.append(el("span","",label),el("strong","",typeof value==="number"?number(value):String(value)));metrics.append(box);});
     const po=$("po-statuses");po.replaceChildren();Object.entries(s.purchase_order_status_counts||{}).forEach(([key,value])=>{const card=el("div","status-card");card.append(el("span","",labels[key]||key),el("strong","",number(value)));po.append(card);});
     const batches=$("batch-statuses");batches.replaceChildren();const batchEntries=Object.entries(s.receipt_batch_status_snapshot||{});
@@ -79,8 +80,10 @@
     const prices=$("price-rows");prices.replaceChildren();const comparisons=s.same_product_currency_price_comparisons||[];
     if(!comparisons.length){const tr=el("tr");const td=el("td","empty","مقایسه هم‌ارز در داده‌های فعلی موجود نیست.");td.colSpan=6;tr.append(td);prices.append(tr);}
     comparisons.forEach(item=>{const tr=el("tr");[item.product_name,item.currency,number(item.supplier_weighted_unit_price_minor),number(item.peer_weighted_unit_price_minor),item.delta_vs_peers_percent==null?"—":(item.delta_vs_peers_percent>0?"+":"")+number(item.delta_vs_peers_percent)+"٪",number(item.peer_supplier_count)].forEach(value=>tr.append(el("td","",String(value??"—"))));prices.append(tr);});
+    const delivery=s.delivery_performance||{};const deliveryCards=$("delivery-statuses");deliveryCards.replaceChildren();
+    [["سفارش‌های سررسیدشده",delivery.due_order_count],["واحدهای سررسیدشده",delivery.due_order_units],["دریافت‌شده تا موعد",delivery.on_time_received_units],["سفارش بازِ معوق",delivery.overdue_open_order_count],["واحدهای بازِ معوق",delivery.overdue_open_units]].forEach(([label,value])=>{const card=el("div","status-card");card.append(el("span","",label),el("strong","",number(value)));deliveryCards.append(card);});
     const coverage=s.evidence_coverage||{};const gaps=[];
-    if(coverage.delivery_timeliness!=="available")gaps.push("زمان تحویل: تاریخ وعده‌داده‌شده/سررسید در داده‌های فعلی موجود نیست؛ بنابراین امتیاز تأخیر محاسبه نمی‌شود.");
+    if(!coverage.delivery_timeliness)gaps.push("زمان تحویل: هنوز تاریخ سررسید برای سفارش‌های این تأمین‌کننده ثبت نشده است؛ امتیاز فقط پس از ثبت تاریخ و عبور از موعد محاسبه می‌شود.");
     if(coverage.supplier_quality_rejection_rate!=="available")gaps.push("نرخ رد کیفی: سابقه مستقل تعیین تکلیف کیفی هر رسید موجود نیست؛ وضعیت فعلی بچ‌ها صرفاً به‌صورت تصویر لحظه‌ای نمایش داده می‌شود.");
     if(!coverage.peer_price_benchmark)gaps.push("مقایسه قیمت: برای مقایسه معتبر، حداقل یک تأمین‌کننده دیگر باید همان محصول را با همان ارز قیمت‌گذاری کرده باشد.");
     $("coverage-text").textContent=gaps.join(" ");
