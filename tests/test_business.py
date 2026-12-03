@@ -29,6 +29,68 @@ class TestBusinessCore(unittest.TestCase):
         self.core.set_batch_status(self.quality, "DIST-A", "BATCH-1", "released")
         self.core.set_batch_status(self.quality, "DIST-A", "BATCH-2", "released")
 
+
+    def test_purchase_order_requires_qualified_supplier_and_two_person_approval(self):
+        self.core.register_supplier(
+            self.actor, "DIST-A", "SUP-1", "Trusted API Supplier", "LIC-2026-001"
+        )
+        with self.assertRaises(BusinessError):
+            self.core.create_purchase_order(
+                self.actor, "DIST-A", "PO-NEW", "SUP-1",
+                [{"product_id": "PROD-1", "quantity": 20, "unit_price_minor": 1250}],
+            )
+        self.core.qualify_supplier(self.quality, "DIST-A", "SUP-1", "approved")
+        self.core.create_purchase_order(
+            self.actor, "DIST-A", "PO-NEW", "SUP-1",
+            [{"product_id": "PROD-1", "quantity": 20, "unit_price_minor": 1250}],
+        )
+        with self.assertRaises(BusinessError):
+            self.core.approve_purchase_order(self.actor, "DIST-A", "PO-NEW")
+        approver = claims(Role.DISTRIBUTOR, "DIST-A", "approver-b")
+        self.core.approve_purchase_order(approver, "DIST-A", "PO-NEW")
+        order = self.core.purchase_order(self.actor, "DIST-A", "PO-NEW")
+        self.assertEqual(order["status"], "approved")
+        self.assertEqual(order["lines"][0]["ordered_quantity"], 20)
+
+    def test_purchase_receipt_creates_quarantined_batch_and_is_idempotent(self):
+        self.core.register_supplier(self.actor, "DIST-A", "SUP-2", "Qualified Supplier")
+        self.core.qualify_supplier(self.quality, "DIST-A", "SUP-2", "approved")
+        self.core.create_purchase_order(
+            self.actor, "DIST-A", "PO-REC", "SUP-2",
+            [{"product_id": "PROD-1", "quantity": 20, "unit_price_minor": 2500}],
+        )
+        self.core.approve_purchase_order(
+            claims(Role.DISTRIBUTOR, "DIST-A", "approver-c"), "DIST-A", "PO-REC"
+        )
+        line_id = self.core.purchase_order(self.actor, "DIST-A", "PO-REC")["lines"][0]["id"]
+        expiry = (date.today() + timedelta(days=120)).isoformat()
+        receipt1 = self.core.receive_purchase_order_line(
+            self.actor, "DIST-A", "PO-REC", line_id, "WH-1", "BATCH-PO",
+            "LOT-PO", expiry, 12, "po-rec-001",
+        )
+        receipt2 = self.core.receive_purchase_order_line(
+            self.actor, "DIST-A", "PO-REC", line_id, "WH-1", "BATCH-PO",
+            "LOT-PO", expiry, 12, "po-rec-001",
+        )
+        self.assertEqual(receipt1, receipt2)
+        order = self.core.purchase_order(self.actor, "DIST-A", "PO-REC")
+        self.assertEqual(order["status"], "partially_received")
+        self.assertEqual(order["lines"][0]["received_quantity"], 12)
+        batch = self.trace.conn.execute(
+            "SELECT status FROM batches WHERE id='BATCH-PO'"
+        ).fetchone()
+        self.assertEqual(batch[0], "quarantine")
+        with self.assertRaises(BusinessError):
+            self.core.receive_purchase_order_line(
+                self.actor, "DIST-A", "PO-REC", line_id, "WH-1", "BATCH-PO",
+                "LOT-PO", expiry, 9, "po-rec-over",
+            )
+
+    def test_supplier_qualification_is_regulator_controlled(self):
+        self.core.register_supplier(self.actor, "DIST-A", "SUP-3", "Pending Supplier")
+        with self.assertRaises(AuthError):
+            self.core.qualify_supplier(self.actor, "DIST-A", "SUP-3", "approved")
+
     def test_receipt_is_atomic_and_idempotent(self):
         first = self.core.receive_stock(
             self.actor, "DIST-A", "WH-1", "BATCH-1", 50, "PO-100", "receipt-100"
