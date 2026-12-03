@@ -76,6 +76,23 @@ class TestCommercialAnalytics(unittest.TestCase):
         ).fetchall()
         self.assertEqual(allocations, [(5, 100), (1, 150)])
 
+    def test_currency_mismatch_never_reports_fabricated_gross_margin(self):
+        self.sales.create_sales_order(
+            self.actor, "DIST-AN", "SO-AN-FX", "CUST-AN",
+            [{"product_id": "PROD-AN", "quantity": 1, "unit_price_minor": 400}],
+            "USD",
+        )
+        self.sales.approve_sales_order(self.approver, "DIST-AN", "SO-AN-FX")
+        self.sales.fulfill_sales_order(
+            self.actor, "DIST-AN", "SO-AN-FX", "WH-AN", "fulfil-cost-fx",
+        )
+        report = self.finance.profitability_report(self.actor, "DIST-AN")
+        fx_row = next(row for row in report["details"] if row["sales_currency"] == "USD")
+        self.assertEqual(fx_row["cost_currency"], "EUR")
+        self.assertFalse(fx_row["margin_comparable"])
+        self.assertIsNone(fx_row["gross_profit_minor"])
+        self.assertEqual(fx_row["uncosted_or_fx_quantity"], 1)
+
     def test_inventory_capital_uses_remaining_cost_layer_quantity(self):
         report = self.finance.inventory_capital_report(self.actor, "DIST-AN")
         product = report["products"][0]
