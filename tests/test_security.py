@@ -54,9 +54,8 @@ class TestBrokenAuthentication(unittest.TestCase):  # API2:2023
 
         with patch("pharmatrace.core.security.time.time", return_value=100):
             tok = TokenSigner("test-secret", ttl_seconds=1).issue("u", Role.REGULATOR, "X")
-        with patch("pharmatrace.core.security.time.time", return_value=102):
-            with self.assertRaises(AuthError):
-                TokenSigner("test-secret").verify(tok)
+        with patch("pharmatrace.core.security.time.time", return_value=102), self.assertRaises(AuthError):
+            TokenSigner("test-secret").verify(tok)
 
     def test_garbage_token(self):
         for t in ["", "a", "a.b.c", None, "!" * 4097, "%%%%.signature"]:
