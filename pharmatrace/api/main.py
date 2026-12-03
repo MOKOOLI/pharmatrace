@@ -12,6 +12,7 @@ from pharmatrace.core.business import BusinessCore, BusinessError
 from pharmatrace.core.identity import IdentityStore
 from pharmatrace.core.security import AuthError, Role, TokenSigner
 from pharmatrace.core.service import DomainError, TraceService
+from pharmatrace.core.sales import SalesCore
 
 app = FastAPI(title="PharmaTrace", version="0.1.0",
               description="Tamper-evident pharmaceutical traceability API")
@@ -19,6 +20,7 @@ svc = TraceService(os.getenv("PHARMATRACE_DB", "pharmatrace.db"))
 signer = TokenSigner(os.getenv("PHARMATRACE_SECRET"), ttl_seconds=3600)
 identity = IdentityStore(svc.conn, signer)
 business = BusinessCore(svc.conn, svc.ledger)
+sales = SalesCore(svc.conn, svc.ledger, business)
 
 
 @app.exception_handler(AuthError)
@@ -105,6 +107,30 @@ class GoodsReceiptIn(BaseModel):
     quantity: int = Field(ge=1, le=1_000_000)
     idempotency_key: Str
 
+class CustomerIn(BaseModel):
+    customer_id: Str
+    legal_name: constr(min_length=1, max_length=200)
+    customer_type: str = "pharmacy"
+
+
+class SalesOrderLineIn(BaseModel):
+    product_id: Str
+    quantity: int = Field(ge=1, le=1_000_000)
+    unit_price_minor: int = Field(ge=0, le=1000000000000)
+
+
+class SalesOrderIn(BaseModel):
+    order_id: Str
+    customer_id: Str
+    lines: list[SalesOrderLineIn] = Field(min_length=1, max_length=200)
+    currency: str = "EUR"
+
+
+class SalesFulfillmentIn(BaseModel):
+    warehouse_id: Str
+    idempotency_key: Str
+
+
 class DrugIn(BaseModel):
     gtin: constr(pattern=r"^\d{8}$|^\d{12,14}$")
     name: Str
@@ -141,6 +167,40 @@ def login(body: LoginIn):
     except AuthError:
         raise HTTPException(401, "invalid credentials")
     return {"access_token": token, "token_type": "bearer"}
+
+
+@app.post("/business/customers", status_code=201)
+def register_customer(body: CustomerIn, c: dict = Depends(claims)):
+    sales.register_customer(c, c["org"], body.customer_id, body.legal_name, body.customer_type)
+    return {"ok": True}
+
+
+@app.post("/business/sales-orders", status_code=201)
+def create_sales_order(body: SalesOrderIn, c: dict = Depends(claims)):
+    sales.create_sales_order(
+        c, c["org"], body.order_id, body.customer_id,
+        [line.model_dump() for line in body.lines], body.currency,
+    )
+    return {"ok": True}
+
+
+@app.post("/business/sales-orders/{order_id}/approve")
+def approve_sales_order(order_id: str, c: dict = Depends(claims)):
+    sales.approve_sales_order(c, c["org"], order_id)
+    return {"ok": True}
+
+
+@app.post("/business/sales-orders/{order_id}/fulfill", status_code=201)
+def fulfill_sales_order(order_id: str, body: SalesFulfillmentIn, c: dict = Depends(claims)):
+    fulfillment_id = sales.fulfill_sales_order(
+        c, c["org"], order_id, body.warehouse_id, body.idempotency_key,
+    )
+    return {"fulfillment_id": fulfillment_id}
+
+
+@app.get("/business/sales-orders/{order_id}")
+def get_sales_order(order_id: str, c: dict = Depends(claims)):
+    return sales.sales_order(c, c["org"], order_id)
 
 
 @app.post("/drugs", status_code=201)
