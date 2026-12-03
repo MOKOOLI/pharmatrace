@@ -365,7 +365,8 @@ class BusinessCore:
             if already:
                 rows = self.conn.execute(
                     """SELECT id,batch_id,quantity FROM inventory_movements
-                       WHERE org_id=? AND idempotency_key LIKE ? ORDER BY id""", (org_id, key + ".%"),
+                       WHERE org_id=? AND substr(idempotency_key,1,?)=? ORDER BY id""",
+                    (org_id, len(key) + 1, key + "."),
                 ).fetchall()
                 return [{"movement_id": r[0], "batch_id": r[1], "quantity": r[2]} for r in rows]
             rows = self.conn.execute(
