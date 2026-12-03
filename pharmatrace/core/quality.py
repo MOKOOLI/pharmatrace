@@ -118,7 +118,16 @@ class QualityCore:
                     "INSERT INTO recall_batches(id,org_id,recall_id,batch_id,added_at) VALUES(?,?,?,?,?)",
                     (secrets.token_hex(12), org_id, recall_id, batch_id, time.time()),
                 )
-                self.inventory.set_batch_status(claims, org_id, batch_id, "recalled")
+                if row[0] == "released":
+                    self.conn.execute(
+                        "UPDATE batches SET status='recalled' WHERE id=? AND org_id=?",
+                        (batch_id, org_id),
+                    )
+                    self.ledger.append(claims["sub"], "batch.status", batch_id,
+                                       {"org": org_id, "from": "released", "to": "recalled"})
+                elif row[0] == "recalled":
+                    pass
+                # Quarantined stock remains quarantined: it is already non-saleable.
             self.ledger.append(claims["sub"], "quality.recall.create", recall_id,
                                {"org": org_id, "batch_count": len(normalized), "severity": severity})
     
