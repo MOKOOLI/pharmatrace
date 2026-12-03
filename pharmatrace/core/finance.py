@@ -434,11 +434,6 @@ class FinanceCore:
                    FROM landed_cost_adjustments WHERE org_id=? AND idempotency_key=?""",
                 (org_id, idempotency_key),
             ).fetchone()
-            if prior:
-                expected = (category, amount_minor, currency, reference.strip(), description.strip())
-                if prior[2:] != expected:
-                    raise BusinessError("idempotency key was already used with a different landed cost")
-                return prior[0]
             layer = self.conn.execute(
                 """SELECT l.id,l.quantity,l.remaining_quantity,l.currency
                    FROM goods_receipts gr
@@ -450,6 +445,11 @@ class FinanceCore:
             if not layer:
                 raise BusinessError("goods receipt cost layer not found")
             layer_id, quantity, remaining, layer_currency = layer
+            if prior:
+                expected = (category, amount_minor, currency, reference.strip(), description.strip())
+                if prior[1] != layer_id or prior[2:] != expected:
+                    raise BusinessError("idempotency key was already used with a different landed cost")
+                return prior[0]
             if layer_currency != currency:
                 raise BusinessError("landed cost currency must match the receipt purchase currency")
             if quantity != remaining:
