@@ -180,12 +180,47 @@ class TestCommercialAnalytics(unittest.TestCase):
         self.assertEqual(supplier["ordered_units"], 10)
         self.assertEqual(supplier["received_units"], 10)
         self.assertEqual(supplier["unit_receipt_completion_percent"], 100.0)
-        self.assertTrue(supplier["evidence_coverage"]["delivery_timeliness"].startswith("not_available"))
+        self.assertFalse(supplier["evidence_coverage"]["delivery_timeliness"])
         self.assertTrue(supplier["evidence_coverage"]["supplier_quality_rejection_rate"].startswith("not_available"))
         self.assertEqual(
             supplier["receipt_batch_status_snapshot"]["released"]["received_quantity"], 10
         )
         self.assertEqual(report["scope"], "organization")
+
+    def test_supplier_delivery_metrics_use_expected_date_and_receipt_timestamps(self):
+        due_date = (date.today() - timedelta(days=2)).isoformat()
+        expiry = (date.today() + timedelta(days=180)).isoformat()
+        self.inventory.create_purchase_order(
+            self.actor, "DIST-AN", "PO-OVERDUE", "SUP-AN",
+            [{"product_id": "PROD-AN", "quantity": 5, "unit_price_minor": 125}],
+            "EUR", due_date,
+        )
+        self.inventory.approve_purchase_order(self.approver, "DIST-AN", "PO-OVERDUE")
+        line_id = self.inventory.purchase_order(
+            self.actor, "DIST-AN", "PO-OVERDUE"
+        )["lines"][0]["id"]
+        self.inventory.receive_purchase_order_line(
+            self.actor, "DIST-AN", "PO-OVERDUE", line_id, "WH-AN",
+            "BATCH-OVERDUE", "LOT-OVERDUE", expiry, 2, "receipt-overdue",
+        )
+        report = self.inventory.supplier_intelligence(self.actor, "DIST-AN")
+        supplier = report["suppliers"][0]
+        delivery = supplier["delivery_performance"]
+        self.assertTrue(supplier["evidence_coverage"]["delivery_timeliness"])
+        self.assertEqual(delivery["due_order_count"], 1)
+        self.assertEqual(delivery["due_order_units"], 5)
+        self.assertEqual(delivery["on_time_received_units"], 0)
+        self.assertEqual(delivery["on_time_delivery_percent"], 0.0)
+        self.assertEqual(delivery["overdue_open_order_count"], 1)
+        self.assertEqual(delivery["overdue_open_units"], 3)
+
+    def test_purchase_order_expected_delivery_date_must_be_iso_date(self):
+        with self.assertRaises(BusinessError):
+            self.inventory.create_purchase_order(
+                self.actor, "DIST-AN", "PO-BAD-DATE", "SUP-AN",
+                [{"product_id": "PROD-AN", "quantity": 1, "unit_price_minor": 10}],
+                "EUR", "03-12-2026",
+            )
 
     def test_supplier_price_benchmarks_match_product_and_currency_only(self):
         self.inventory.register_supplier(
