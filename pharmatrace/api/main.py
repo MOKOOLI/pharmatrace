@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, constr
 
 from pharmatrace.core.identity import IdentityStore
-from pharmatrace.core.security import AuthError, TokenSigner
+from pharmatrace.core.security import AuthError, Role, TokenSigner
 from pharmatrace.core.service import DomainError, TraceService
 
 app = FastAPI(title="PharmaTrace", version="0.1.0",
@@ -61,6 +61,11 @@ class SignupIn(BaseModel):
     password: constr(min_length=10, max_length=256)
 
 
+class InvitationIn(BaseModel):
+    role: Role
+    ttl_seconds: int = Field(default=86400, ge=300, le=604800)
+
+
 class LoginIn(BaseModel):
     username: Str
     password: str
@@ -81,6 +86,12 @@ class UnitsIn(BaseModel):
 
 class TransferIn(BaseModel):
     to_org: Str
+
+
+@app.post("/org/invitations", status_code=201)
+def create_invitation(body: InvitationIn, c: dict = Depends(claims)):
+    token = identity.create_invitation(c, body.role, body.ttl_seconds)
+    return {"invitation_token": token, "expires_in": body.ttl_seconds}
 
 
 @app.post("/auth/signup", status_code=201)
