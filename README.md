@@ -155,3 +155,9 @@ MIT
 - The dashboard uses the existing organization login flow and keeps the bearer token in tab-scoped session storage. It calls `GET /business/procurement/supplier-intelligence` and provides supplier search, qualification filters, purchase-order status summaries, receipt/batch status snapshots and same-product/same-currency price comparisons.
 - Procurement dashboard routes use restrictive Content Security Policy and `Cache-Control: no-store`. The UI uses DOM text nodes for supplier-provided values.
 - Price amounts are displayed in the API's minor currency units; no conversion or FX assumptions are made. Delivery timeliness and supplier rejection rates remain explicitly unscored until the required source data is captured.
+
+ 
+### Purchase-order delivery performance
+- Purchase orders now accept optional `expected_delivery_date` in strict `YYYY-MM-DD` format. Existing databases are migrated additively when the business core initializes; existing purchase orders remain undated and are excluded from delivery scoring.
+- Added organization-authenticated supplier and procurement workflow routes: `POST /business/suppliers`, `PUT /business/suppliers/{supplier_id}/qualification`, `POST /business/purchase-orders`, `GET /business/purchase-orders/{order_id}`, `POST /business/purchase-orders/{order_id}/approve`, and `POST /business/purchase-orders/{order_id}/lines/{line_id}/receipts`.
+- Supplier delivery performance is calculated only for approved/non-cancelled orders whose expected date is earlier than the UTC reporting date. On-time units are receipt quantities timestamped on or before the expected date; outstanding units on past-due open orders are reported separately. Orders without a due date are excluded, not treated as late.
