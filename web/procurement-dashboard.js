@@ -195,8 +195,8 @@
       const payload={quote_id:$("award-quote-id").value.trim(),order_id:$("award-order-id").value.trim()};
       const response=await api("/business/procurement/rfqs/"+encodeURIComponent(id)+"/award",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
       const data=await response.json();
-      rfqMessage("پیش‌نویس سفارش "+data.purchase_order_id+" ساخته شد. برای نهایی‌شدن، تأیید کاربر دوم در گردش‌کار سفارش خرید الزامی است.");
       await loadRFQ(id);
+      rfqMessage("پیش‌نویس سفارش "+data.purchase_order_id+" ساخته شد. برای نهایی‌شدن، تأیید کاربر دوم در گردش‌کار سفارش خرید الزامی است.");
     }catch(error){rfqMessage(error.message);}
   });
   function renderDetail(id,scroll=true) {
