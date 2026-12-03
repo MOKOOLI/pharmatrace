@@ -11,7 +11,7 @@ import sqlite3
 import time
 from contextlib import contextmanager
 from datetime import date
-from typing import Iterator
+from collections.abc import Iterator
 
 from .identifiers import is_valid_gtin
 from .security import AuthError, require
