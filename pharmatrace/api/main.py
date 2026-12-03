@@ -8,14 +8,15 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, constr
 
-from pharmatrace.core.security import AuthError, Role, TokenSigner, hash_password, verify_password
+from pharmatrace.core.identity import IdentityStore
+from pharmatrace.core.security import AuthError, TokenSigner
 from pharmatrace.core.service import DomainError, TraceService
 
 app = FastAPI(title="PharmaTrace", version="0.1.0",
               description="Tamper-evident pharmaceutical traceability API")
 svc = TraceService(os.getenv("PHARMATRACE_DB", "pharmatrace.db"))
 signer = TokenSigner(os.getenv("PHARMATRACE_SECRET"), ttl_seconds=3600)
-USERS: dict[str, dict] = {}  # demo user store; swap for a DB table in production
+identity = IdentityStore(svc.conn, signer)
 
 
 @app.exception_handler(AuthError)
@@ -45,7 +46,8 @@ def claims(authorization: str = Header(...)) -> dict:
     if not authorization.startswith("Bearer "):
         raise HTTPException(401, "missing bearer token")
     try:
-        return signer.verify(authorization[7:])
+        token_claims = signer.verify(authorization[7:])
+        return identity.validate_claims(token_claims)
     except AuthError as e:
         raise HTTPException(401, str(e))
 
@@ -54,15 +56,15 @@ Str = constr(strip_whitespace=True, min_length=1, max_length=128)
 
 
 class SignupIn(BaseModel):
+    invitation_token: constr(min_length=20, max_length=256)
     username: Str
     password: constr(min_length=10, max_length=256)
-    role: Role
-    org_id: Str
 
 
 class LoginIn(BaseModel):
     username: Str
     password: str
+    org_id: Str
 
 
 class DrugIn(BaseModel):
@@ -83,22 +85,18 @@ class TransferIn(BaseModel):
 
 @app.post("/auth/signup", status_code=201)
 def signup(body: SignupIn):
-    # NOTE: in production, regulator accounts must be provisioned out-of-band, never self-served.
-    if body.role == Role.REGULATOR:
-        raise HTTPException(403, "regulator accounts are provisioned by admins")
-    if body.username in USERS:
-        raise HTTPException(409, "username taken")
-    USERS[body.username] = {"pw": hash_password(body.password), "role": body.role, "org": body.org_id}
+    # Public signup only consumes a single-use invitation. Role and org are never client-selected.
+    identity.accept_invitation(body.invitation_token, body.username, body.password)
     return {"ok": True}
 
 
 @app.post("/auth/login")
 def login(body: LoginIn):
-    u = USERS.get(body.username)
-    # same error for unknown user / bad password -> no user enumeration
-    if not u or not verify_password(body.password, u["pw"]):
+    try:
+        token = identity.authenticate(body.username, body.password, body.org_id)
+    except AuthError:
         raise HTTPException(401, "invalid credentials")
-    return {"access_token": signer.issue(body.username, u["role"], u["org"]), "token_type": "bearer"}
+    return {"access_token": token, "token_type": "bearer"}
 
 
 @app.post("/drugs", status_code=201)
