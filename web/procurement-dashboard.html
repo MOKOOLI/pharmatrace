@@ -70,6 +70,17 @@
         <div class="table-wrap"><table><thead><tr><th>محصول</th><th>ریسک</th><th>تأمین‌کننده غالب</th><th>سهم خرید</th><th>تأمین‌کنندگان واجد سابقه</th><th>منابع جایگزین ثبت‌شده</th></tr></thead><tbody id="concentration-rows"><tr><td colspan="6" class="empty">در حال تحلیل وابستگی تأمین…</td></tr></tbody></table></div>
         <p class="tiny muted">وجود سابقه خرید از تأمین‌کننده جایگزین، ظرفیت فعلی یا امکان تأمین فوری را اثبات نمی‌کند. این شاخص، تمرکز تاریخی سفارش‌هاست؛ نه امتیاز قطعی ریسک یا تأیید هم‌ارزی دارویی.</p>
       </section>
+      <section class="panel">
+        <div class="panel-heading"><div><div class="eyebrow">PROCUREMENT DECISION ENGINE</div><h2>پیشنهاد خرید مبتنی بر شواهد</h2><p class="muted">ترکیب موجودی قابل فروش، ورودی قابل اتکا و قیمت تاریخی هم‌ارز</p></div><span id="decision-updated" class="tiny muted">—</span></div>
+        <div id="decision-error" class="error-banner" hidden role="alert"></div>
+        <div class="metrics risk-metrics">
+          <article class="metric warning"><span>پیشنهادهای خرید</span><strong id="decision-count">—</strong><small>فقط اقلام زیر نقطه سفارش</small></article>
+          <article class="metric"><span>دارای نامزد تأمین</span><strong id="decision-candidate-count">—</strong><small>دارای سابقه قیمت هم‌ارز</small></article>
+          <article class="metric warning"><span>نیازمند بررسی ارز</span><strong id="decision-currency-blocked">—</strong><small>قیمت‌ها قابل مقایسه نیستند</small></article>
+        </div>
+        <div class="table-wrap"><table><thead><tr><th>محصول</th><th>مقدار پیشنهادی</th><th>موجودی پس از ورودی</th><th>نقطه سفارش</th><th>نامزد قیمتی</th><th>ارز</th><th>قیمت وزنی</th><th>تحویل به‌موقع</th><th>وضعیت شواهد</th></tr></thead><tbody id="decision-rows"><tr><td colspan="9" class="empty">در حال آماده‌سازی پیشنهادها…</td></tr></tbody></table></div>
+        <p class="tiny muted">نامزد قیمتی به معنی بهترین تأمین‌کننده یا تضمین ظرفیت، کیفیت، موجودی و تحویل نیست. قیمت تاریخی، هزینه نهایی خرید (landed cost) را الزاماً نشان نمی‌دهد. هیچ سفارش خریدی خودکار ایجاد نمی‌شود.</p>
+      </section>
       <section id="detail-panel" class="panel detail-panel" hidden>
         <div class="panel-heading"><div><div class="eyebrow">SUPPLIER PERFORMANCE PROFILE</div><h2 id="detail-title">جزئیات تأمین‌کننده</h2></div><button id="close-detail" class="button subtle">بستن</button></div>
         <p id="detail-license" class="muted"></p>
