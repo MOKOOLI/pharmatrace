@@ -50,7 +50,7 @@ class TestCommercialAnalytics(unittest.TestCase):
             "BATCH-AN", "LOT-AN", expiry, 5, "receipt-cost-2",
         )
         self.landed_cost_id = self.finance.record_landed_cost(
-            self.actor, "DIST-AN", receipt_one, "freight", 50, "EUR",
+            self.actor, "DIST-AN", receipt_one, "freight", 52, "EUR",
             "FREIGHT-INV-001", "Inbound refrigerated transport",
             "landed-cost-001",
         )
@@ -72,14 +72,21 @@ class TestCommercialAnalytics(unittest.TestCase):
         product = report["by_product"][0]
         self.assertEqual(product["quantity"], 6)
         self.assertEqual(product["revenue_minor"], 1500)
-        self.assertEqual(product["gross_profit_minor"], 800)
-        self.assertEqual(product["gross_margin_bps"], 5333)
+        self.assertEqual(product["gross_profit_minor"], 798)
+        self.assertEqual(product["gross_margin_bps"], 5320)
         self.assertTrue(product["margin_comparable"])
         allocations = self.trace.conn.execute(
             """SELECT quantity,unit_cost_minor FROM sales_fulfillment_cost_allocations
                WHERE org_id='DIST-AN' ORDER BY unit_cost_minor"""
         ).fetchall()
         self.assertEqual(allocations, [(5, 100), (1, 150)])
+        allocated_values = self.trace.conn.execute(
+            """SELECT a.quantity,v.cost_total_minor
+               FROM sales_fulfillment_cost_allocations a
+               JOIN sales_fulfillment_cost_amounts v ON v.allocation_id=a.id
+               WHERE a.org_id='DIST-AN' ORDER BY a.quantity DESC"""
+        ).fetchall()
+        self.assertEqual(allocated_values, [(5, 552), (1, 150)])
 
     def test_landed_cost_is_idempotent_and_currency_locked(self):
         duplicate = self.finance.record_landed_cost(
@@ -106,9 +113,9 @@ class TestCommercialAnalytics(unittest.TestCase):
             "SELECT id FROM goods_receipts WHERE idempotency_key='receipt-cost-1'"
         ).fetchone()[0]
         report = self.finance.landed_costs_for_receipt(self.actor, "DIST-AN", receipt)
-        self.assertEqual(report["landed_cost_total_minor"], 50)
+        self.assertEqual(report["landed_cost_total_minor"], 52)
         self.assertEqual(report["landed_unit_cost_minor_rounded"], 110)
-        self.assertEqual(report["unallocated_rounding_remainder_minor"], 0)
+        self.assertEqual(report["unallocated_rounding_remainder_minor"], 2)
         self.assertEqual(report["adjustments"][0]["reference"], "FREIGHT-INV-001")
 
     def test_landed_cost_cannot_revalue_a_partially_consumed_layer(self):
