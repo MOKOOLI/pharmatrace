@@ -4,7 +4,7 @@
 
 Each procurement goods receipt creates a cost layer linked to its exact receipt, purchase-order line, batch and warehouse. The layer snapshots the PO line's unit acquisition price and PO currency. When a sales fulfilment dispatches a batch, the system consumes the oldest available cost layers for that same organization, warehouse and batch (receipt-layer FIFO) and records cost allocations against the exact fulfilment line. Both stock dispatch and cost-layer consumption occur inside the same sales transaction. Cost layers are created by the procurement/business schema so goods-receipt workflows remain valid even in deployments or tests that instantiate the business module without the sales module. The sales module adds the fulfilment allocation ledger on top of that shared cost-layer foundation.
 
-This is distinct from FEFO inventory allocation: stock selection remains expiry-first, while cost valuation consumes the receipt cost layers for the selected batch in receipt order.
+This is distinct from FEFO inventory allocation: stock selection remains expiry-first, while cost valuation consumes the receipt cost layers for the selected batch in receipt insertion order. Fulfilment history also preserves the original allocation sequence so audit views display the same FEFO pick order as the dispatch transaction.
 
 If stock entered the system without a procurement goods receipt, the dispatch is allowed operationally but its cost allocation is marked uncosted. Reports expose that gap instead of inventing a purchase price. Reusing the same batch across multiple purchase receipts is supported, including different receipt costs.
 
