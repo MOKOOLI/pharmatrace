@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field, constr
 
 from pharmatrace.core.business import BusinessCore, BusinessError
 from pharmatrace.core.identity import IdentityStore
+from pharmatrace.core.finance import FinanceCore
 from pharmatrace.core.quality import QualityCore
 from pharmatrace.core.sales import SalesCore
 from pharmatrace.core.security import AuthError, Role, TokenSigner
@@ -23,6 +24,7 @@ identity = IdentityStore(svc.conn, signer)
 business = BusinessCore(svc.conn, svc.ledger)
 sales = SalesCore(svc.conn, svc.ledger, business)
 quality = QualityCore(svc.conn, svc.ledger, business)
+finance = FinanceCore(svc.conn, svc.ledger, business)
 
 
 @app.exception_handler(AuthError)
@@ -153,6 +155,26 @@ class ReturnReviewIn(BaseModel):
     decision: str
 
 
+class CreditTermsIn(BaseModel):
+    credit_limit_minor: int = Field(ge=0, le=1000000000000000)
+    payment_terms_days: int = Field(ge=0, le=365)
+    currency: str = "EUR"
+
+
+class InvoiceIssueIn(BaseModel):
+    invoice_id: Str
+    invoice_number: Str
+    sales_order_id: Str
+
+
+class PaymentIn(BaseModel):
+    payment_id: Str
+    invoice_id: Str
+    amount_minor: int = Field(gt=0, le=1000000000000000)
+    payment_reference: constr(min_length=1, max_length=120)
+    idempotency_key: Str
+
+
 class DrugIn(BaseModel):
     gtin: constr(pattern=r"^\d{8}$|^\d{12,14}$")
     name: Str
@@ -254,6 +276,50 @@ def review_customer_return(return_id: str, body: ReturnReviewIn, c: dict = Depen
 @app.get("/business/customer-returns/{return_id}")
 def get_customer_return(return_id: str, c: dict = Depends(claims)):
     return quality.return_record(c, c["org"], return_id)
+
+
+@app.put("/business/customers/{customer_id}/credit-terms")
+def set_customer_credit_terms(customer_id: str, body: CreditTermsIn, c: dict = Depends(claims)):
+    finance.set_credit_terms(
+        c, c["org"], customer_id, body.credit_limit_minor,
+        body.payment_terms_days, body.currency,
+    )
+    return finance.credit_position(c, c["org"], customer_id)
+
+
+@app.get("/business/customers/{customer_id}/credit-position")
+def get_customer_credit_position(customer_id: str, c: dict = Depends(claims)):
+    return finance.credit_position(c, c["org"], customer_id)
+
+
+@app.post("/business/invoices", status_code=201)
+def issue_invoice(body: InvoiceIssueIn, c: dict = Depends(claims)):
+    finance.issue_invoice(c, c["org"], body.invoice_id, body.invoice_number, body.sales_order_id)
+    return {"ok": True}
+
+
+@app.get("/business/invoices/{invoice_id}")
+def get_invoice(invoice_id: str, c: dict = Depends(claims)):
+    return finance.invoice_record(c, c["org"], invoice_id)
+
+
+@app.post("/business/payments", status_code=201)
+def record_payment(body: PaymentIn, c: dict = Depends(claims)):
+    payment_id = finance.record_payment(
+        c, c["org"], body.payment_id, body.invoice_id, body.amount_minor,
+        body.payment_reference, body.idempotency_key,
+    )
+    return {"payment_id": payment_id}
+
+
+@app.get("/business/customers/{customer_id}/statement")
+def get_customer_statement(customer_id: str, c: dict = Depends(claims)):
+    return finance.customer_statement(c, c["org"], customer_id)
+
+
+@app.get("/business/finance/aging")
+def get_receivables_aging(as_of: str | None = None, c: dict = Depends(claims)):
+    return finance.aging_report(c, c["org"], as_of)
 
 
 @app.post("/drugs", status_code=201)
