@@ -188,3 +188,13 @@ MIT
 - Delivery evidence is shown only where expected dates and receipt timestamps exist; missing delivery history remains explicitly unknown.
 - The dashboard displays proposed quantity, projected stock, reorder point, historical price candidate and delivery evidence. It does not create purchase orders or claim current supplier capacity, quality, availability or landed cost.
 - The recommendation is deterministic operational decision support based on fulfilled-unit run rate, not an ML forecast. Review seasonality, promotions, stock-outs, supplier capacity, product equivalence and final landed cost before placing an order.
+
+### RFQ supplier quotation workflow
+- Added organization-scoped RFQ records and invitations for 1–100 currently approved suppliers, with product, requested quantity, currency and closing date.
+- Added internal staff-entered supplier quote capture: one quote per invited supplier per RFQ, exact RFQ currency, non-negative minor-unit price, minimum order quantity, lead-time days, validity date and notes.
+- Quote comparison exposes eligibility based on current supplier qualification, matching currency, unexpired quote and minimum order quantity not exceeding the RFQ quantity. No FX conversion or landed-cost assumptions are made.
+- Awarding a quote creates a **draft** purchase order with the quoted unit price and a lead-time-derived expected delivery date. The existing independent second-person PO approval remains mandatory; the RFQ workflow never auto-approves or places an order.
+- Every RFQ creation, quote submission and award is written to the tamper-evident audit ledger. All records and routes are organization-scoped and use existing procurement permissions.
+- Dashboard includes RFQ creation, invited-supplier selection, internal quote entry, quote comparison and draft-PO award.
+- No supplier-facing portal, outbound email, external quotation delivery or supplier identity verification is claimed in this increment. The UI clearly identifies quote entry as internal staff recording.
+- Price comparisons exclude undocumented freight, tax, rebates and other landed costs; quote prices are not represented as final landed cost.
