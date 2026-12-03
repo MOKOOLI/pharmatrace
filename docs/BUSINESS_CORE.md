@@ -7,8 +7,9 @@ organizations, sites, warehouses, product catalog entries, batches, inventory
 balances, inventory movements, FEFO dispatch and expiry-risk reporting.
 
 It is a domain foundation, not yet a production-ready customer-facing workflow.
-The new service is intentionally not exposed through public API routes until the
-identity, organization provisioning and membership model is hardened.
+The identity layer now provides persisted users, invitation-based onboarding and
+live membership validation. Inventory business methods remain internal until their
+versioned API contracts and authorization rules are separately reviewed.
 
 ## Data ownership and tenant isolation
 
@@ -18,9 +19,9 @@ by guessing an identifier. Service methods additionally compare the authenticate
 claim's organization with the requested organization and reject cross-tenant access.
 
 The organization provisioning method is an internal trusted hook. It must not be
-published as an unauthenticated route. A future onboarding flow must create an
-organization and its first owner atomically, verify the email/domain or invitation,
-and then issue scoped memberships.
+published as an unauthenticated route. The trusted provisioning CLI creates an organization and its first owner. Public
+registration consumes a single-use invitation and never accepts a caller-selected
+role or organization. See `docs/IDENTITY_SECURITY.md`.
 
 ## Inventory semantics
 
@@ -50,15 +51,15 @@ and then issue scoped memberships.
 
 ## Important limitations before production
 
-1. The existing public signup flow still uses an in-memory user dictionary and allows
-   callers to request non-regulator roles and an arbitrary organization ID. This is a
-   critical onboarding/tenant-isolation blocker; do not expose this business service
-   to external customers until signup is replaced with controlled organization
-   provisioning, persisted users, verified membership and revocation.
+1. The legacy in-memory signup flow has been replaced on this branch with persisted
+   invitation-based identity. The new flow still requires production email delivery,
+   rate limiting, secret management and independent security review. Do not treat
+   this PR as production authorization or regulatory certification.
 2. The current storage engine is SQLite. It is suitable for local development and
    single-process pilots, not the intended multi-tenant production deployment.
    PostgreSQL, Alembic migrations, connection pooling and operational backups are next.
-3. No customer-facing API routes or UI have been added in this increment.
+3. Authentication and invitation API routes are wired to the identity store. The
+   inventory Business Core still has no public API routes or customer UI.
 4. Reservation allocation, purchase orders, sales orders, returns, recall cases,
    cold-chain sensor ingestion and ERP/WMS integrations remain future modules.
 5. The ledger is tamper-evident within the database. It does not prove that the
@@ -68,10 +69,10 @@ and then issue scoped memberships.
 
 ## Next engineering gates
 
-1. Replace demo authentication with persisted users, organizations, invitations and
-   membership-scoped roles; revoke existing sessions on membership changes.
-2. Move the schema to PostgreSQL with versioned migrations and test concurrency.
-3. Expose a versioned API only after tenant isolation and auth tests pass.
+1. Complete PostgreSQL migration, Alembic versioning and concurrency tests.
+2. Add invitation email delivery, rate limits, secret rotation and audit events for
+   identity lifecycle operations.
+3. Expose versioned inventory APIs only after tenant-isolation and authorization review.
 4. Add purchase order / goods receipt matching, supplier and customer partners,
    returns, quarantine and recall case workflows.
 5. Add standards adapters for GS1 EPCIS 2.0.1 and GS1 identifiers after validating
