@@ -13,7 +13,11 @@ def test_procurement_dashboard_assets_are_served_with_restrictive_headers():
     assert "هوشمندی تأمین‌کنندگان" in page.text
     assert script.status_code == 200
     assert "business/procurement/supplier-intelligence" in script.text
+    assert "delivery_performance" in script.text
     assert "sessionStorage" in script.text
+    schema = client.get("/openapi.json").json()
+    assert "/business/purchase-orders" in schema["paths"]
+    assert "expected_delivery_date" in schema["components"]["schemas"]["PurchaseOrderIn"]["properties"]
     assert styles.status_code == 200
     for response in (page, script, styles):
         assert response.headers["cache-control"] == "no-store"
