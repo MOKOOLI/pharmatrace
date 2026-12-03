@@ -139,6 +139,42 @@ def login(body: LoginIn):
     return {"access_token": token, "token_type": "bearer"}
 
 
+@app.post("/business/suppliers", status_code=201)
+def register_supplier(body: SupplierIn, c: dict = Depends(claims)):
+    business.register_supplier(c, c["org"], body.supplier_id, body.legal_name, body.license_ref)
+    return {"ok": True}
+
+@app.post("/business/suppliers/{supplier_id}/qualification")
+def qualify_supplier(supplier_id: str, body: SupplierQualificationIn, c: dict = Depends(claims)):
+    business.qualify_supplier(c, c["org"], supplier_id, body.status)
+    return {"ok": True}
+
+@app.post("/business/purchase-orders", status_code=201)
+def create_purchase_order(body: PurchaseOrderIn, c: dict = Depends(claims)):
+    business.create_purchase_order(
+        c, c["org"], body.order_id, body.supplier_id,
+        [line.model_dump() for line in body.lines], body.currency,
+    )
+    return {"ok": True}
+
+@app.post("/business/purchase-orders/{order_id}/approve")
+def approve_purchase_order(order_id: str, c: dict = Depends(claims)):
+    business.approve_purchase_order(c, c["org"], order_id)
+    return {"ok": True}
+
+@app.post("/business/purchase-orders/{order_id}/lines/{line_id}/receipts", status_code=201)
+def receive_purchase_order_line(order_id: str, line_id: str, body: GoodsReceiptIn,
+                                c: dict = Depends(claims)):
+    receipt_id = business.receive_purchase_order_line(
+        c, c["org"], order_id, line_id, body.warehouse_id, body.batch_id,
+        body.lot, body.expiry, body.quantity, body.idempotency_key,
+    )
+    return {"receipt_id": receipt_id}
+
+@app.get("/business/purchase-orders/{order_id}")
+def get_purchase_order(order_id: str, c: dict = Depends(claims)):
+    return business.purchase_order(c, c["org"], order_id)
+
 @app.post("/drugs", status_code=201)
 def register_drug(body: DrugIn, c: dict = Depends(claims)):
     svc.register_drug(c, body.gtin, body.name)
