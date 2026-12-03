@@ -2,7 +2,7 @@
 import unittest
 from typing import ClassVar
 
-from pharmatrace.core.security import AuthError, Role, TokenSigner
+from pharmatrace.core.security import AuthError, Role, TokenSigner, verify_password
 from tests.helpers import GTIN, claims, seeded, signer
 
 
@@ -50,14 +50,23 @@ class TestBrokenAuthentication(unittest.TestCase):  # API2:2023
             signer.verify(tok)
 
     def test_expired_token_rejected(self):
-        tok = TokenSigner("test-secret", ttl_seconds=-1).issue("u", Role.REGULATOR, "X")
-        with self.assertRaises(AuthError):
-            signer.verify(tok)
+        from unittest.mock import patch
+
+        with patch("pharmatrace.core.security.time.time", return_value=100):
+            tok = TokenSigner("test-secret", ttl_seconds=1).issue("u", Role.REGULATOR, "X")
+        with patch("pharmatrace.core.security.time.time", return_value=102):
+            with self.assertRaises(AuthError):
+                TokenSigner("test-secret").verify(tok)
 
     def test_garbage_token(self):
-        for t in ["", "a", "a.b.c", None]:
+        for t in ["", "a", "a.b.c", None, "!" * 4097, "%%%%.signature"]:
             with self.assertRaises(AuthError):
                 signer.verify(t)
+
+    def test_password_hash_parameters_are_bounded(self):
+        malicious = "pbkdf2_sha256$999999999999$" + "00" * 16 + "$" + "00" * 32
+        self.assertFalse(verify_password("password", malicious))
+        self.assertFalse(verify_password("password", "pbkdf2_sha256$1000$bad-salt$bad-hash"))
 
 
 class TestInjection(unittest.TestCase):  # SQL injection via public endpoint
