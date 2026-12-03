@@ -367,6 +367,45 @@ class TestCommercialAnalytics(unittest.TestCase):
         with self.assertRaises(BusinessError):
             self.inventory.supplier_concentration_risk(self.actor, "DIST-AN", window_days=10)
 
+    def test_procurement_decision_engine_explains_reorder_and_qualified_price_candidate(self):
+        self.trace.conn.execute(
+            "UPDATE inventory_balances SET on_hand=0,reserved=0 WHERE org_id='DIST-AN'"
+        )
+        report = self.finance.procurement_decision_engine(
+            self.actor, "DIST-AN", window_days=90, lead_time_days=30, safety_stock_days=14,
+        )
+        self.assertEqual(report["decision_count"], 1)
+        decision = report["decisions"][0]
+        self.assertEqual(decision["product_id"], "PROD-AN")
+        self.assertGreater(decision["recommended_order_quantity"], 0)
+        self.assertEqual(decision["candidate_supplier"]["supplier_id"], "SUP-AN")
+        self.assertEqual(decision["candidate_supplier"]["currency"], "EUR")
+        self.assertEqual(decision["currency_comparison_status"], "lowest_observed_price_candidate")
+        self.assertIn("candidate_is_not_a_purchase_order_or_capacity_confirmation", decision["warnings"])
+
+    def test_procurement_decision_engine_blocks_cross_currency_ranking(self):
+        self.trace.conn.execute(
+            "UPDATE inventory_balances SET on_hand=0,reserved=0 WHERE org_id='DIST-AN'"
+        )
+        self.inventory.create_purchase_order(
+            self.actor, "DIST-AN", "PO-AN-USD", "SUP-AN",
+            [{"product_id": "PROD-AN", "quantity": 4, "unit_price_minor": 1}],
+            "USD",
+        )
+        self.inventory.approve_purchase_order(self.approver, "DIST-AN", "PO-AN-USD")
+        report = self.finance.procurement_decision_engine(self.actor, "DIST-AN")
+        decision = report["decisions"][0]
+        self.assertIsNone(decision["candidate_supplier"])
+        self.assertEqual(decision["currency_comparison_status"], "multiple_currencies_not_comparable")
+        self.assertIn("cross_currency_comparison_blocked", decision["warnings"])
+
+    def test_procurement_decision_engine_is_tenant_scoped_and_permissioned(self):
+        outsider = claims(Role.DISTRIBUTOR, "OTHER-AN", "outsider")
+        with self.assertRaises(AuthError):
+            self.finance.procurement_decision_engine(outsider, "DIST-AN")
+        with self.assertRaises(AuthError):
+            self.finance.procurement_decision_engine(self.quality, "DIST-AN")
+
     def test_supplier_intelligence_is_tenant_scoped_and_read_permissioned(self):
         outsider = claims(Role.DISTRIBUTOR, "OTHER-AN", "outsider")
         with self.assertRaises(AuthError):
