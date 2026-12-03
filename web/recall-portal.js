@@ -34,7 +34,7 @@
       success:"پاسخ شما ثبت شد. شناسه پیگیری: ",sending:"در حال ثبت…",submitted:"ثبت شد"
     }
   };
-  let lang = "en", token = "";
+  let lang = "en", token = "", shippedUnits = 0;
   const t = (key) => translations[lang][key] || key;
   function setLanguage(next) {
     lang = next;
@@ -65,6 +65,7 @@
   function updateFields() {
     const status = $("status").value;
     $("quantityFields").classList.toggle("hidden", status === "acknowledged" || status === "no_stock");
+    $("onHand").closest(".field").classList.toggle("hidden", status === "acknowledged" || status === "no_stock");
     $("quarantineField").classList.toggle("hidden", status !== "quarantined");
     $("returnField").classList.toggle("hidden", status !== "return_initiated");
     $("destroyField").classList.toggle("hidden", status !== "reported_destroyed");
@@ -87,7 +88,8 @@
       $("lot").textContent = data.lot;
       $("expiry").textContent = data.expiry;
       $("customer").textContent = data.customer_name;
-      $("shipped").textContent = data.quantity_shipped_in_recorded_fulfilments.toLocaleString();
+      shippedUnits = data.quantity_shipped_in_recorded_fulfilments;
+      $("shipped").textContent = shippedUnits.toLocaleString();
       $("reason").textContent = data.reason;
       $("loading").classList.add("hidden");
       $("workspace").classList.remove("hidden");
@@ -107,7 +109,12 @@
     const returnQty = status === "return_initiated" ? Number($("returnQty").value || 0) : 0;
     const destroyQty = status === "reported_destroyed" ? Number($("destroyQty").value || 0) : 0;
     const quantities = [onHand, quarantined, returnQty, destroyQty];
-    if (quantities.some(v => !Number.isInteger(v) || v < 0 || v > 1000000) || quarantined > onHand) {
+    if (quantities.some(v => !Number.isInteger(v) || v < 0 || v > 1000000) ||
+        quarantined > onHand ||
+        (status === "quarantined" && quarantined <= 0) ||
+        (status === "return_initiated" && returnQty <= 0) ||
+        (status === "reported_destroyed" && destroyQty <= 0) ||
+        onHand + returnQty + destroyQty > shippedUnits) {
       $("formError").textContent = t("invalidQuantities");
       $("formError").classList.remove("hidden");
       return;
@@ -120,7 +127,7 @@
     }
     const payload = {
       token, response_status:status,
-      quantity_on_hand:status === "quarantined" ? onHand : 0,
+      quantity_on_hand:status === "acknowledged" || status === "no_stock" ? 0 : onHand,
       quantity_quarantined:quarantined,
       quantity_return_initiated:returnQty,
       quantity_reported_destroyed:destroyQty,
