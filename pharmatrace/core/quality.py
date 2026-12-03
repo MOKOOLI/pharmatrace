@@ -357,7 +357,7 @@ class QualityCore:
         link = self._resolve_recall_portal_link(token)
         row = self.conn.execute(
             """SELECT r.id,r.reason,r.severity,r.status,r.created_at,
-                      c.legal_name,b.lot,b.expiry,p.name,COALESCE(SUM(sfl.quantity),0)
+                      c.legal_name,b.lot,b.expiry,p.name,COALESCE(SUM(CASE WHEN so.customer_id=c.id THEN sfl.quantity ELSE 0 END),0)
                FROM recall_cases r
                JOIN customers c ON c.id=? AND c.org_id=r.org_id
                JOIN batches b ON b.id=? AND b.org_id=r.org_id
