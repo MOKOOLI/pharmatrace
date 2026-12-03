@@ -23,7 +23,7 @@
   }
   async function login(event) {
     event.preventDefault(); $("login-error").textContent = "";
-    const form = new FormData(event.currentTarget);
+    const formElement = event.currentTarget;\n    const form = new FormData(formElement);
     const payload = { org_id: String(form.get("org_id")).trim(), username: String(form.get("username")).trim(), password: String(form.get("password")) };
     try {
       const response = await fetch("/auth/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
@@ -32,7 +32,7 @@
       state.token = data.access_token; sessionStorage.setItem("pharmatrace_token", state.token);
       setAuthenticated(true); await loadDashboard();
     } catch (error) { $("login-error").textContent = error.message; }
-    finally { const password = event.currentTarget.elements.password; if (password) password.value = ""; }
+    finally { const password = formElement.elements.password; if (password) password.value = ""; }
   }
   function pill(value) {
     const key = String(value || "").toLowerCase();
