@@ -181,6 +181,37 @@ class SalesCore:
             ).fetchone()
             if not customer or not customer[0]:
                 raise BusinessError("customer is not active")
+            has_credit_terms = self.conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='customer_credit_terms'"
+            ).fetchone()
+            if has_credit_terms:
+                terms = self.conn.execute(
+                    """SELECT credit_limit_minor,currency FROM customer_credit_terms
+                       WHERE org_id=? AND customer_id=?""", (org_id, row[2])
+                ).fetchone()
+                if terms:
+                    order_currency = self.conn.execute(
+                        "SELECT currency FROM sales_orders WHERE id=? AND org_id=?",
+                        (order_id, org_id),
+                    ).fetchone()[0]
+                    if order_currency != terms[1]:
+                        raise BusinessError("sales order currency does not match customer credit currency")
+                    receivables = self.conn.execute(
+                        """SELECT COALESCE(SUM(subtotal_minor-paid_minor),0)
+                           FROM ar_invoices WHERE org_id=? AND customer_id=? AND currency=?
+                             AND status IN ('open','partially_paid')""",
+                        (org_id, row[2], terms[1]),
+                    ).fetchone()[0]
+                    open_orders = self.conn.execute(
+                        """SELECT COALESCE(SUM(sol.ordered_quantity*sol.unit_price_minor),0)
+                           FROM sales_orders so JOIN sales_order_lines sol
+                             ON sol.sales_order_id=so.id AND sol.org_id=so.org_id
+                           WHERE so.org_id=? AND so.customer_id=? AND so.currency=?
+                             AND so.status IN ('draft','approved','partially_fulfilled')""",
+                        (org_id, row[2], terms[1]),
+                    ).fetchone()[0]
+                    if receivables + open_orders > terms[0]:
+                        raise BusinessError("customer credit limit would be exceeded")
             self.conn.execute(
                 "UPDATE sales_orders SET status='approved',approved_by=?,approved_at=? WHERE id=? AND org_id=?",
                 (claims["sub"], time.time(), order_id, org_id),
