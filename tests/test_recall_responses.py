@@ -182,6 +182,16 @@ class TestRecallCustomerResponses(unittest.TestCase):
         self.assertEqual(history["events"][0]["recorded_by"],
                          "recall-portal:" + created["portal_link_id"])
 
+    def test_portal_cannot_submit_internal_outreach_status(self):
+        created = self.quality.create_recall_portal_link(
+            self.actor, "DIST-RECALL", "REC-R", "CUST-R", "BATCH-R"
+        )
+        with self.assertRaises(BusinessError):
+            self.quality.submit_recall_portal_response(
+                created["token"], "unable_to_contact",
+                idempotency_key="portal-invalid-outreach",
+            )
+
     def test_portal_link_is_revocable_and_cannot_be_issued_for_unshipped_customer(self):
         with self.assertRaises(BusinessError):
             self.quality.create_recall_portal_link(
