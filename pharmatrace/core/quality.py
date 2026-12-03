@@ -10,7 +10,6 @@ from contextlib import contextmanager
 from .business import BusinessCore, BusinessError, _identifier, _positive_quantity
 from .security import require
 
-
 QUALITY_SCHEMA = """
 CREATE TABLE IF NOT EXISTS recall_cases (
     id TEXT PRIMARY KEY,
