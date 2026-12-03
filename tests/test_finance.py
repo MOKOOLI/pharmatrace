@@ -62,6 +62,10 @@ class TestFinanceCore(unittest.TestCase):
         self.sales.fulfill_sales_order(
             self.actor, "FIN-ORG", "FIN-SO", "FIN-WH", "fin-fulfil-1"
         )
+        position_before_invoice = self.finance.credit_position(
+            self.actor, "FIN-ORG", "FIN-CUST"
+        )
+        self.assertEqual(position_before_invoice["open_order_value_minor"], 1280)
         self.finance.issue_invoice(
             self.actor, "FIN-ORG", "FIN-INV", "INV-2026-001", "FIN-SO"
         )
