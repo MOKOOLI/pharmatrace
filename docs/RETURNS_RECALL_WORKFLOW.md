@@ -27,7 +27,7 @@
 
 ## API
 
-All endpoints require an authenticated bearer token and active organization membership.
+Business management endpoints require an authenticated bearer token and active organization membership. The two customer portal endpoints instead require a scoped, expiring portal credential in the JSON request body.
 
 - POST /business/recalls
 - GET /business/recalls/{recall_id}
@@ -54,8 +54,9 @@ The current workflow is entered by the recall-owning manufacturer/distributor. I
 
 ### Scoped customer recall portal
 
-A recall owner with recall:manage can create a short-lived access credential for exactly one recorded customer/batch pair:
+A recall owner with recall:manage can create a short-lived access credential for exactly one recorded customer/batch pair. The API returns a relative portal_path such as `/portal/recalls#token=...`; combine it with the deployed public origin before securely delivering it:
 
+- GET /portal/recalls serves the bilingual customer interface.
 - POST /business/recalls/{recall_id}/portal-links creates a random credential valid for 5 minutes to 7 days (default 72 hours).
 - POST /portal/recalls/access accepts the credential in the request body and returns only the named recall, product, lot, expiry, customer label and that customer's recorded shipped quantity for the scoped batch.
 - POST /portal/recalls/respond lets the holder submit one of the existing recall response states. The response is recorded in the same append-only response history and audit ledger.
