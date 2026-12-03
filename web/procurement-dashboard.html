@@ -45,7 +45,7 @@
           <input id="search" type="search" placeholder="جست‌وجوی نام یا شناسه">
           <select id="qualification-filter" aria-label="فیلتر صلاحیت"><option value="">همه وضعیت‌ها</option><option value="approved">تأییدشده</option><option value="pending">در انتظار</option><option value="rejected">ردشده</option><option value="suspended">تعلیق‌شده</option></select>
         </div></div>
-        <div class="table-wrap"><table><thead><tr><th>تأمین‌کننده</th><th>وضعیت صلاحیت</th><th>سفارش‌ها</th><th>واحد سفارش</th><th>دریافت‌شده</th><th>باقی‌مانده</th><th>تکمیل دریافت</th><th>مقایسه قیمت</th></tr></thead><tbody id="supplier-rows"><tr><td colspan="8" class="empty">برای بارگذاری داده‌ها وارد شوید.</td></tr></tbody></table></div>
+        <div class="table-wrap"><table><thead><tr><th>تأمین‌کننده</th><th>وضعیت صلاحیت</th><th>سفارش‌ها</th><th>واحد سفارش</th><th>دریافت‌شده</th><th>باقی‌مانده</th><th>تکمیل دریافت</th><th>تحویل به‌موقع</th><th>مقایسه قیمت</th></tr></thead><tbody id="supplier-rows"><tr><td colspan="8" class="empty">برای بارگذاری داده‌ها وارد شوید.</td></tr></tbody></table></div>
         <p class="tiny muted">برای مشاهده جزئیات سفارش‌ها، وضعیت بچ‌های دریافتی و مقایسه قیمت‌ها، یک تأمین‌کننده را انتخاب کنید.</p>
       </section>
       <section id="detail-panel" class="panel detail-panel" hidden>
@@ -53,6 +53,7 @@
         <p id="detail-license" class="muted"></p>
         <div class="detail-grid" id="detail-metrics"></div>
         <div class="subheading">وضعیت سفارش‌های خرید</div><div class="status-grid" id="po-statuses"></div>
+        <div class="subheading">عملکرد تحویل</div><div class="status-grid" id="delivery-statuses"></div>
         <div class="subheading">تصویر وضعیت بچ‌های دریافت‌شده</div><div class="status-grid" id="batch-statuses"></div>
         <div class="subheading">مقایسه قیمت با سایر تأمین‌کنندگان</div>
         <div class="table-wrap"><table><thead><tr><th>محصول</th><th>ارز</th><th>قیمت وزنی این تأمین‌کننده</th><th>میانگین وزنی رقبا</th><th>اختلاف با رقبا</th><th>تعداد رقبا</th></tr></thead><tbody id="price-rows"></tbody></table></div>
