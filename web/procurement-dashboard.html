@@ -59,6 +59,17 @@
         <div class="table-wrap"><table><thead><tr><th>محصول</th><th>فروش ۹۰ روز</th><th>موجودی قابل فروش</th><th>ورودی تأییدشده تا پایان زمان تأمین</th><th>موجودی پیش‌بینی‌شده</th><th>غیرقابل فروش</th><th>انقضای ۳۰ روز</th><th>روزهای پوشش</th><th>وضعیت</th></tr></thead><tbody id="stock-risk-rows"><tr><td colspan="9" class="empty">در حال دریافت داده‌های موجودی…</td></tr></tbody></table></div>
         <p class="tiny muted">این هشدار، ابزار تصمیم‌یار عملیاتی است؛ پیش‌بینی آماری نیست. موجودی قرنطینه، فراخوان‌شده، مسدود و منقضی در موجودی قابل فروش محاسبه نمی‌شود.</p>
       </section>
+      <section class="panel">
+        <div class="panel-heading"><div><div class="eyebrow">PRODUCT SOURCING EXPOSURE</div><h2>وابستگی تأمین و منابع جایگزین</h2><p class="muted">تمرکز خرید در ۳۶۵ روز اخیر؛ فقط تأمین‌کنندگان تأییدشده با سابقه سفارش</p></div><span id="concentration-updated" class="tiny muted">—</span></div>
+        <div id="concentration-error" class="error-banner" hidden role="alert"></div>
+        <div class="metrics risk-metrics">
+          <article class="metric warning"><span>تک‌منبعی</span><strong id="single-source-count">—</strong><small>محصول با یک منبع خرید واجد شرایط</small></article>
+          <article class="metric warning"><span>تمرکز بالای تأمین</span><strong id="high-concentration-count">—</strong><small>سهم منبع اول حداقل ۸۰٪</small></article>
+          <article class="metric"><span>محصولات تحلیل‌شده</span><strong id="products-analyzed-count">—</strong><small>بر اساس سفارش‌های ثبت‌شده</small></article>
+        </div>
+        <div class="table-wrap"><table><thead><tr><th>محصول</th><th>ریسک</th><th>تأمین‌کننده غالب</th><th>سهم خرید</th><th>تأمین‌کنندگان واجد سابقه</th><th>منابع جایگزین ثبت‌شده</th></tr></thead><tbody id="concentration-rows"><tr><td colspan="6" class="empty">در حال تحلیل وابستگی تأمین…</td></tr></tbody></table></div>
+        <p class="tiny muted">وجود سابقه خرید از تأمین‌کننده جایگزین، ظرفیت فعلی یا امکان تأمین فوری را اثبات نمی‌کند. این شاخص، تمرکز تاریخی سفارش‌هاست؛ نه امتیاز قطعی ریسک یا تأیید هم‌ارزی دارویی.</p>
+      </section>
       <section id="detail-panel" class="panel detail-panel" hidden>
         <div class="panel-heading"><div><div class="eyebrow">SUPPLIER PERFORMANCE PROFILE</div><h2 id="detail-title">جزئیات تأمین‌کننده</h2></div><button id="close-detail" class="button subtle">بستن</button></div>
         <p id="detail-license" class="muted"></p>
