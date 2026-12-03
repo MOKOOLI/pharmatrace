@@ -483,7 +483,7 @@ class FinanceCore:
                       SUM(a.quantity*sol.unit_price_minor),
                       SUM(CASE WHEN a.unit_cost_minor IS NOT NULL
                                     AND a.currency=so.currency
-                               THEN a.quantity*a.unit_cost_minor ELSE 0 END),
+                               THEN COALESCE(v.cost_total_minor,a.quantity*a.unit_cost_minor) ELSE 0 END),
                       SUM(CASE WHEN a.unit_cost_minor IS NULL
                                     OR a.currency IS NULL
                                     OR a.currency!=so.currency
@@ -499,6 +499,8 @@ class FinanceCore:
                  ON sol.id=fl.sales_order_line_id AND sol.org_id=fl.org_id
                JOIN sales_fulfillments sf
                  ON sf.id=fl.fulfillment_id AND sf.org_id=fl.org_id
+               LEFT JOIN sales_fulfillment_cost_amounts v
+                 ON v.allocation_id=a.id AND v.org_id=a.org_id
                JOIN sales_orders so
                  ON so.id=sf.sales_order_id AND so.org_id=sf.org_id
                JOIN customers c ON c.id=so.customer_id AND c.org_id=so.org_id
@@ -580,36 +582,50 @@ class FinanceCore:
                WHERE ib.org_id=?
                GROUP BY bp.id,bp.name ORDER BY bp.name""", (org_id,)
         ).fetchall()
-        cost_rows = self.conn.execute(
-            """SELECT bp.id,l.currency,SUM(l.remaining_quantity),
-                      SUM(l.remaining_quantity*l.unit_cost_minor)
+        layer_rows = self.conn.execute(
+            """SELECT bp.id,l.currency,l.remaining_quantity,
+                      l.quantity*l.unit_cost_minor
+                        + COALESCE((
+                            SELECT SUM(adj.amount_minor) FROM landed_cost_adjustments adj
+                            WHERE adj.org_id=l.org_id AND adj.cost_layer_id=l.id
+                          ),0)
+                        - COALESCE((
+                            SELECT SUM(COALESCE(v.cost_total_minor,a.quantity*a.unit_cost_minor))
+                            FROM sales_fulfillment_cost_allocations a
+                            LEFT JOIN sales_fulfillment_cost_amounts v
+                              ON v.allocation_id=a.id AND v.org_id=a.org_id
+                            WHERE a.org_id=l.org_id AND a.cost_layer_id=l.id
+                          ),0)
                FROM inventory_cost_layers l
                JOIN batches b ON b.id=l.batch_id AND b.org_id=l.org_id
                JOIN business_products bp ON bp.id=b.product_id AND bp.org_id=b.org_id
-               WHERE l.org_id=? AND l.remaining_quantity>0
-               GROUP BY bp.id,l.currency""", (org_id,)
+               WHERE l.org_id=? AND l.remaining_quantity>0""", (org_id,)
         ).fetchall()
         costs = {}
-        for product_id, currency, quantity, value in cost_rows:
-            costs.setdefault(product_id, []).append({
-                "currency": currency, "costed_quantity": quantity,
-                "inventory_cost_minor": value,
+        for product_id, currency, quantity, value in layer_rows:
+            entry = costs.setdefault((product_id, currency), {
+                "currency": currency, "costed_quantity": 0, "inventory_cost_minor": 0,
             })
+            entry["costed_quantity"] += quantity
+            entry["inventory_cost_minor"] += value
+        by_product = {}
+        for (product_id, _), value in costs.items():
+            by_product.setdefault(product_id, []).append(value)
         result = []
         for product_id, name, on_hand, reserved in stock_rows:
-            layers = costs.get(product_id, [])
+            layers = by_product.get(product_id, [])
             costed = sum(x["costed_quantity"] for x in layers)
             result.append({
                 "product_id": product_id, "product_name": name,
                 "on_hand_quantity": on_hand, "reserved_quantity": reserved,
                 "available_quantity": on_hand - reserved,
-                "cost_layers_by_currency": layers,
+                "cost_layers_by_currency": sorted(layers, key=lambda x: x["currency"]),
                 "uncosted_or_reconciliation_quantity": on_hand - costed,
                 "valuation_complete": on_hand == costed and len({x["currency"] for x in layers}) <= 1,
             })
         return {
             "products": result,
-            "scope_note": "Inventory capital is valued from remaining purchase-receipt cost layers. Manual stock adjustments/receipts without procurement provenance are shown as reconciliation quantity.",
+            "scope_note": "Inventory capital includes recorded purchase-receipt landed-cost adjustments. Remaining value is receipt cost plus landed costs less cost allocated to fulfilled units. Manual stock adjustments/receipts without procurement provenance are shown as reconciliation quantity.",
         }
 
     def replenishment_report(
