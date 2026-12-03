@@ -725,7 +725,7 @@ class FinanceCore:
         demand = {row[0]: row[1] for row in demand_rows}
         output = []
         horizon = lead_time_days + safety_stock_days
-        planning_cutoff = (as_of_date + timedelta(days=horizon)).isoformat()
+        receipt_cutoff = (as_of_date + timedelta(days=lead_time_days)).isoformat()
         inbound_rows = self.conn.execute(
             """SELECT pol.product_id,
                       COALESCE(SUM(CASE
@@ -753,11 +753,11 @@ class FinanceCore:
                JOIN suppliers s ON s.id=po.supplier_id AND s.org_id=po.org_id
                WHERE pol.org_id=? AND po.status IN ('approved','partially_received')
                GROUP BY pol.product_id""",
-            (today_text, planning_cutoff, today_text, org_id),
+            (today_text, receipt_cutoff, today_text, org_id),
         ).fetchall()
         inbound = {
             row[0]: {
-                "confirmed_within_horizon": row[1],
+                "confirmed_within_lead_time": row[1],
                 "overdue_open": row[2],
                 "undated_open": row[3],
                 "unqualified_supplier_open": row[4],
@@ -773,7 +773,7 @@ class FinanceCore:
             available = max(saleable_on_hand - saleable_reserved, 0)
             excluded_stock = max(on_hand - saleable_on_hand, 0)
             inbound_item = inbound.get(product_id, {})
-            confirmed_incoming = inbound_item.get("confirmed_within_horizon", 0)
+            confirmed_incoming = inbound_item.get("confirmed_within_lead_time", 0)
             projected_available = available + confirmed_incoming
             days_cover = round(available / daily, 1) if daily else None
             projected_days_cover = round(projected_available / daily, 1) if daily else None
@@ -809,7 +809,7 @@ class FinanceCore:
                 "expired_stock": expired_quantity,
                 "expiring_within_30_days_stock": expiring_30d_quantity,
                 "excluded_from_saleable_stock": excluded_stock,
-                "confirmed_incoming_within_planning_horizon": confirmed_incoming,
+                "confirmed_incoming_within_lead_time": confirmed_incoming,
                 "overdue_open_purchase_order_units": inbound_item.get("overdue_open", 0),
                 "undated_open_purchase_order_units": inbound_item.get("undated_open", 0),
                 "unqualified_supplier_open_units": inbound_item.get("unqualified_supplier_open", 0),
