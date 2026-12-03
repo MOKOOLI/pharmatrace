@@ -8,6 +8,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, constr
 
+from pharmatrace.core.business import BusinessCore, BusinessError
 from pharmatrace.core.identity import IdentityStore
 from pharmatrace.core.security import AuthError, Role, TokenSigner
 from pharmatrace.core.service import DomainError, TraceService
@@ -17,6 +18,7 @@ app = FastAPI(title="PharmaTrace", version="0.1.0",
 svc = TraceService(os.getenv("PHARMATRACE_DB", "pharmatrace.db"))
 signer = TokenSigner(os.getenv("PHARMATRACE_SECRET"), ttl_seconds=3600)
 identity = IdentityStore(svc.conn, signer)
+business = BusinessCore(svc.conn, svc.ledger)
 
 
 @app.exception_handler(AuthError)
@@ -28,6 +30,10 @@ async def _auth(_: Request, exc: AuthError):
 async def _domain(_: Request, exc: DomainError):
     return JSONResponse(status_code=422, content={"detail": str(exc)})
 
+
+@app.exception_handler(BusinessError)
+async def _business(_: Request, exc: BusinessError):
+    return JSONResponse(status_code=422, content={"detail": str(exc)})
 
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
