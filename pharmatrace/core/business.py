@@ -8,6 +8,7 @@ recorded in the existing tamper-evident ledger.
 from __future__ import annotations
 
 import re
+import secrets
 import sqlite3
 import time
 from collections.abc import Iterator
@@ -97,6 +98,60 @@ CREATE TABLE IF NOT EXISTS inventory_movements (
     FOREIGN KEY(warehouse_id, org_id) REFERENCES warehouses(id, org_id),
     FOREIGN KEY(batch_id, org_id) REFERENCES batches(id, org_id)
 );
+CREATE TABLE IF NOT EXISTS suppliers (
+    id TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL REFERENCES organizations(id),
+    legal_name TEXT NOT NULL,
+    license_ref TEXT,
+    qualification_status TEXT NOT NULL DEFAULT 'pending'
+      CHECK (qualification_status IN ('pending','approved','suspended','rejected')),
+    created_at REAL NOT NULL,
+    UNIQUE(org_id, id)
+);
+CREATE TABLE IF NOT EXISTS purchase_orders (
+    id TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL REFERENCES organizations(id),
+    supplier_id TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'draft'
+      CHECK (status IN ('draft','approved','partially_received','received','cancelled')),
+    currency TEXT NOT NULL DEFAULT 'EUR',
+    created_by TEXT NOT NULL,
+    approved_by TEXT,
+    created_at REAL NOT NULL,
+    approved_at REAL,
+    FOREIGN KEY(supplier_id, org_id) REFERENCES suppliers(id, org_id)
+);
+CREATE TABLE IF NOT EXISTS purchase_order_lines (
+    id TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL,
+    purchase_order_id TEXT NOT NULL,
+    product_id TEXT NOT NULL,
+    ordered_quantity INTEGER NOT NULL CHECK (ordered_quantity > 0),
+    received_quantity INTEGER NOT NULL DEFAULT 0 CHECK (received_quantity >= 0 AND received_quantity <= ordered_quantity),
+    unit_price_minor INTEGER NOT NULL CHECK (unit_price_minor >= 0),
+    FOREIGN KEY(purchase_order_id, org_id) REFERENCES purchase_orders(id, org_id),
+    FOREIGN KEY(product_id, org_id) REFERENCES business_products(id, org_id),
+    UNIQUE(id, org_id)
+);
+CREATE TABLE IF NOT EXISTS goods_receipts (
+    id TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL,
+    purchase_order_id TEXT NOT NULL,
+    line_id TEXT NOT NULL,
+    batch_id TEXT NOT NULL,
+    warehouse_id TEXT NOT NULL,
+    quantity INTEGER NOT NULL CHECK (quantity > 0),
+    idempotency_key TEXT NOT NULL,
+    received_by TEXT NOT NULL,
+    received_at REAL NOT NULL,
+    UNIQUE(org_id, idempotency_key),
+    FOREIGN KEY(purchase_order_id, org_id) REFERENCES purchase_orders(id, org_id),
+    FOREIGN KEY(line_id, org_id) REFERENCES purchase_order_lines(id, org_id),
+    FOREIGN KEY(batch_id, org_id) REFERENCES batches(id, org_id),
+    FOREIGN KEY(warehouse_id, org_id) REFERENCES warehouses(id, org_id)
+);
+CREATE INDEX IF NOT EXISTS idx_purchase_orders_supplier ON purchase_orders(org_id, supplier_id, status);
+CREATE INDEX IF NOT EXISTS idx_goods_receipts_po ON goods_receipts(org_id, purchase_order_id, received_at);
 CREATE INDEX IF NOT EXISTS idx_batches_expiry ON batches(org_id, expiry, status);
 CREATE INDEX IF NOT EXISTS idx_inventory_org_warehouse ON inventory_balances(org_id, warehouse_id);
 CREATE INDEX IF NOT EXISTS idx_movements_org_time ON inventory_movements(org_id, occurred_at);
@@ -171,6 +226,217 @@ class BusinessCore:
                 "INSERT INTO organizations(id,name,kind,created_at) VALUES(?,?,?,?)",
                 (org_id, name.strip(), kind, time.time()),
             )
+
+
+    def register_supplier(self, claims: dict, org_id: str, supplier_id: str,
+                          legal_name: str, license_ref: str | None = None) -> None:
+        org_id = self._tenant(claims, org_id, "supplier:manage")
+        supplier_id = _identifier(supplier_id, "supplier id")
+        if not isinstance(legal_name, str) or not legal_name.strip() or len(legal_name.strip()) > 200:
+            raise BusinessError("supplier legal name is required (max 200 characters)")
+        if license_ref is not None and (not isinstance(license_ref, str) or len(license_ref) > 120):
+            raise BusinessError("supplier license reference must be at most 120 characters")
+        with self._transaction():
+            self.conn.execute(
+                """INSERT INTO suppliers(id,org_id,legal_name,license_ref,created_at)
+                   VALUES(?,?,?,?,?)""",
+                (supplier_id, org_id, legal_name.strip(), license_ref, time.time()),
+            )
+            self.ledger.append(claims["sub"], "supplier.register", supplier_id,
+                               {"org": org_id, "license_ref": license_ref, "status": "pending"})
+
+    def qualify_supplier(self, claims: dict, org_id: str, supplier_id: str, status: str) -> None:
+        org_id = self._tenant(claims, org_id, "supplier:qualify")
+        supplier_id = _identifier(supplier_id, "supplier id")
+        if status not in {"approved", "suspended", "rejected"}:
+            raise BusinessError("invalid supplier qualification status")
+        with self._transaction():
+            row = self.conn.execute(
+                "SELECT qualification_status FROM suppliers WHERE id=? AND org_id=?",
+                (supplier_id, org_id),
+            ).fetchone()
+            if not row:
+                raise BusinessError("unknown supplier")
+            self.conn.execute(
+                "UPDATE suppliers SET qualification_status=? WHERE id=? AND org_id=?",
+                (status, supplier_id, org_id),
+            )
+            self.ledger.append(claims["sub"], "supplier.qualification", supplier_id,
+                               {"org": org_id, "from": row[0], "to": status})
+
+    def create_purchase_order(self, claims: dict, org_id: str, order_id: str,
+                              supplier_id: str, lines: list[dict], currency: str = "EUR") -> None:
+        org_id = self._tenant(claims, org_id, "procurement:manage")
+        order_id, supplier_id = _identifier(order_id, "purchase order id"), _identifier(supplier_id, "supplier id")
+        if currency not in {"EUR", "USD", "GBP", "IRR", "AED"}:
+            raise BusinessError("unsupported purchase order currency")
+        if not isinstance(lines, list) or not 1 <= len(lines) <= 200:
+            raise BusinessError("purchase order must contain 1 to 200 lines")
+        normalized = []
+        for line in lines:
+            if not isinstance(line, dict):
+                raise BusinessError("invalid purchase order line")
+            product_id = _identifier(line.get("product_id"), "product id")
+            quantity = _positive_quantity(line.get("quantity"))
+            price = line.get("unit_price_minor")
+            if isinstance(price, bool) or not isinstance(price, int) or price < 0 or price > 10**12:
+                raise BusinessError("unit_price_minor must be a non-negative integer")
+            normalized.append((secrets.token_hex(12), product_id, quantity, price))
+        with self._transaction():
+            supplier = self.conn.execute(
+                "SELECT qualification_status FROM suppliers WHERE id=? AND org_id=?",
+                (supplier_id, org_id),
+            ).fetchone()
+            if not supplier or supplier[0] != "approved":
+                raise BusinessError("purchase orders require an approved supplier")
+            self.conn.execute(
+                """INSERT INTO purchase_orders(id,org_id,supplier_id,currency,created_by,created_at)
+                   VALUES(?,?,?,?,?,?)""",
+                (order_id, org_id, supplier_id, currency, claims["sub"], time.time()),
+            )
+            for line_id, product_id, quantity, price in normalized:
+                self.conn.execute(
+                    """INSERT INTO purchase_order_lines
+                       (id,org_id,purchase_order_id,product_id,ordered_quantity,unit_price_minor)
+                       VALUES(?,?,?,?,?,?)""",
+                    (line_id, org_id, order_id, product_id, quantity, price),
+                )
+            self.ledger.append(claims["sub"], "procurement.po.create", order_id,
+                               {"org": org_id, "supplier": supplier_id, "line_count": len(normalized),
+                                "currency": currency})
+
+    def approve_purchase_order(self, claims: dict, org_id: str, order_id: str) -> None:
+        org_id = self._tenant(claims, org_id, "procurement:approve")
+        order_id = _identifier(order_id, "purchase order id")
+        with self._transaction():
+            row = self.conn.execute(
+                "SELECT status,created_by,supplier_id FROM purchase_orders WHERE id=? AND org_id=?",
+                (order_id, org_id),
+            ).fetchone()
+            if not row:
+                raise BusinessError("unknown purchase order")
+            if row[0] != "draft":
+                raise BusinessError("only draft purchase orders can be approved")
+            if row[1] == claims["sub"]:
+                raise BusinessError("purchase order creator cannot approve their own order")
+            supplier = self.conn.execute(
+                "SELECT qualification_status FROM suppliers WHERE id=? AND org_id=?",
+                (row[2], org_id),
+            ).fetchone()
+            if not supplier or supplier[0] != "approved":
+                raise BusinessError("supplier is not currently approved")
+            self.conn.execute(
+                """UPDATE purchase_orders SET status='approved',approved_by=?,approved_at=?
+                   WHERE id=? AND org_id=?""",
+                (claims["sub"], time.time(), order_id, org_id),
+            )
+            self.ledger.append(claims["sub"], "procurement.po.approve", order_id,
+                               {"org": org_id, "supplier": row[2]})
+
+    def receive_purchase_order_line(self, claims: dict, org_id: str, order_id: str,
+                                    line_id: str, warehouse_id: str, batch_id: str,
+                                    lot: str, expiry: str, quantity: int,
+                                    idempotency_key: str) -> str:
+        org_id = self._tenant(claims, org_id, "procurement:receive")
+        order_id, line_id = _identifier(order_id, "purchase order id"), _identifier(line_id, "purchase order line id")
+        warehouse_id, batch_id = _identifier(warehouse_id, "warehouse id"), _identifier(batch_id, "batch id")
+        lot, idempotency_key = _identifier(lot, "lot"), _identifier(idempotency_key, "idempotency key")
+        quantity, expiry = _positive_quantity(quantity), _expiry(expiry)
+        with self._transaction():
+            prior = self.conn.execute(
+                "SELECT id FROM goods_receipts WHERE org_id=? AND idempotency_key=?",
+                (org_id, idempotency_key),
+            ).fetchone()
+            if prior:
+                return prior[0]
+            order = self.conn.execute(
+                "SELECT status,supplier_id FROM purchase_orders WHERE id=? AND org_id=?",
+                (order_id, org_id),
+            ).fetchone()
+            if not order or order[0] not in {"approved", "partially_received"}:
+                raise BusinessError("purchase order is not open for receiving")
+            line = self.conn.execute(
+                """SELECT product_id,ordered_quantity,received_quantity
+                   FROM purchase_order_lines WHERE id=? AND purchase_order_id=? AND org_id=?""",
+                (line_id, order_id, org_id),
+            ).fetchone()
+            if not line:
+                raise BusinessError("purchase order line not found")
+            if quantity > line[1] - line[2]:
+                raise BusinessError("received quantity exceeds outstanding order quantity")
+            warehouse = self.conn.execute(
+                "SELECT active FROM warehouses WHERE id=? AND org_id=?",
+                (warehouse_id, org_id),
+            ).fetchone()
+            if not warehouse or not warehouse[0]:
+                raise BusinessError("active receiving warehouse required")
+            batch = self.conn.execute(
+                "SELECT product_id,lot,expiry FROM batches WHERE id=? AND org_id=?",
+                (batch_id, org_id),
+            ).fetchone()
+            if batch:
+                if batch != (line[0], lot, expiry):
+                    raise BusinessError("existing batch does not match product, lot and expiry")
+            else:
+                self.conn.execute(
+                    """INSERT INTO batches(id,org_id,product_id,lot,expiry,status,created_at)
+                       VALUES(?,?,?,?,?,'quarantine',?)""",
+                    (batch_id, org_id, line[0], lot, expiry, time.time()),
+                )
+                self.ledger.append(claims["sub"], "batch.create", batch_id,
+                                   {"org": org_id, "product": line[0], "lot": lot,
+                                    "expiry": expiry, "status": "quarantine", "source": "purchase_order"})
+            receipt_id = secrets.token_hex(16)
+            now = time.time()
+            self.conn.execute(
+                """INSERT INTO goods_receipts
+                   (id,org_id,purchase_order_id,line_id,batch_id,warehouse_id,quantity,
+                    idempotency_key,received_by,received_at)
+                   VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                (receipt_id, org_id, order_id, line_id, batch_id, warehouse_id,
+                 quantity, idempotency_key, claims["sub"], now),
+            )
+            received = line[2] + quantity
+            self.conn.execute(
+                """UPDATE purchase_order_lines SET received_quantity=?
+                   WHERE id=? AND org_id=?""",
+                (received, line_id, org_id),
+            )
+            remaining = self.conn.execute(
+                """SELECT SUM(ordered_quantity-received_quantity)
+                   FROM purchase_order_lines WHERE purchase_order_id=? AND org_id=?""",
+                (order_id, org_id),
+            ).fetchone()[0]
+            self.conn.execute(
+                "UPDATE purchase_orders SET status=? WHERE id=? AND org_id=?",
+                ("received" if remaining == 0 else "partially_received", order_id, org_id),
+            )
+            self.ledger.append(claims["sub"], "procurement.goods_receipt", receipt_id,
+                               {"org": org_id, "purchase_order": order_id, "line": line_id,
+                                "batch": batch_id, "warehouse": warehouse_id,
+                                "quantity": quantity, "idempotency_key": idempotency_key})
+            return receipt_id
+
+    def purchase_order(self, claims: dict, org_id: str, order_id: str) -> dict:
+        org_id = self._tenant(claims, org_id, "procurement:manage")
+        order_id = _identifier(order_id, "purchase order id")
+        order = self.conn.execute(
+            """SELECT id,supplier_id,status,currency,created_by,approved_by,created_at,approved_at
+               FROM purchase_orders WHERE id=? AND org_id=?""",
+            (order_id, org_id),
+        ).fetchone()
+        if not order:
+            raise BusinessError("unknown purchase order")
+        lines = self.conn.execute(
+            """SELECT id,product_id,ordered_quantity,received_quantity,unit_price_minor
+               FROM purchase_order_lines WHERE purchase_order_id=? AND org_id=? ORDER BY id""",
+            (order_id, org_id),
+        ).fetchall()
+        return {"id": order[0], "supplier_id": order[1], "status": order[2], "currency": order[3],
+                "created_by": order[4], "approved_by": order[5], "created_at": order[6],
+                "approved_at": order[7],
+                "lines": [{"id": r[0], "product_id": r[1], "ordered_quantity": r[2],
+                           "received_quantity": r[3], "unit_price_minor": r[4]} for r in lines]}
 
     def create_site(self, claims: dict, org_id: str, site_id: str, code: str, name: str,
                     site_type: str = "facility") -> None:
