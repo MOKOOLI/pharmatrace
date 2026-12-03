@@ -142,6 +142,19 @@ class RecallIn(BaseModel):
     severity: str = "high"
 
 
+class RecallCustomerResponseIn(BaseModel):
+    customer_id: Str
+    batch_id: Str
+    response_status: constr(pattern=r"^(acknowledged|unable_to_contact|no_stock|quarantined|return_initiated|reported_destroyed)$")
+    quantity_on_hand: int = Field(default=0, ge=0, le=1_000_000)
+    quantity_quarantined: int = Field(default=0, ge=0, le=1_000_000)
+    quantity_return_initiated: int = Field(default=0, ge=0, le=1_000_000)
+    quantity_reported_destroyed: int = Field(default=0, ge=0, le=1_000_000)
+    evidence_reference: constr(max_length=160) | None = None
+    notes: constr(max_length=1000) = ""
+    idempotency_key: Str
+
+
 class CustomerReturnIn(BaseModel):
     return_id: Str
     sales_order_id: Str
@@ -265,6 +278,24 @@ def create_recall(body: RecallIn, c: dict = Depends(claims)):
 @app.get("/business/recalls/{recall_id}")
 def get_recall_report(recall_id: str, c: dict = Depends(claims)):
     return quality.recall_report(c, c["org"], recall_id)
+
+
+@app.post("/business/recalls/{recall_id}/customer-responses", status_code=201)
+def record_recall_customer_response(
+    recall_id: str, body: RecallCustomerResponseIn, c: dict = Depends(claims)
+):
+    response_id = quality.record_customer_recall_response(
+        c, c["org"], recall_id, body.customer_id, body.batch_id,
+        body.response_status, body.quantity_on_hand, body.quantity_quarantined,
+        body.quantity_return_initiated, body.quantity_reported_destroyed,
+        body.evidence_reference, body.notes, body.idempotency_key,
+    )
+    return {"response_id": response_id}
+
+
+@app.get("/business/recalls/{recall_id}/customer-responses")
+def get_recall_customer_response_history(recall_id: str, c: dict = Depends(claims)):
+    return quality.recall_customer_response_history(c, c["org"], recall_id)
 
 
 @app.post("/business/customer-returns", status_code=201)
