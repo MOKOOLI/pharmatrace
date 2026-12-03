@@ -78,6 +78,18 @@ class TestIdentityStore(unittest.TestCase):
         with self.assertRaises(AuthError):
             self.identity.create_invitation(self.owner, Role.REGULATOR)
 
+    def test_regulator_can_only_be_provisioned_out_of_band(self):
+        regulator_id = self.identity.provision_regulator_member(
+            "DIST-A", "quality.regulator", "RegulatorPass!123"
+        )
+        token = self.identity.authenticate(
+            "quality.regulator", "RegulatorPass!123", "DIST-A"
+        )
+        claims = self.signer.verify(token)
+        self.assertEqual(claims["sub"], regulator_id)
+        self.assertEqual(claims["role"], Role.REGULATOR.value)
+        self.identity.validate_claims(claims)
+
 
 if __name__ == "__main__":
     unittest.main()
