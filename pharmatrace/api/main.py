@@ -48,7 +48,7 @@ async def _business(_: Request, exc: BusinessError):
 async def security_headers(request: Request, call_next):
     resp = await call_next(request)
     csp = "default-src 'none'; frame-ancestors 'none'"
-    if request.url.path == "/portal/recalls":
+    if request.url.path == "/portal/recalls" or request.url.path.startswith("/quality/"):
         csp = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
     resp.headers.update({
         "X-Content-Type-Options": "nosniff",
@@ -57,7 +57,7 @@ async def security_headers(request: Request, call_next):
         "Content-Security-Policy": csp,
         "Strict-Transport-Security": "max-age=63072000; includeSubDomains",
     })
-    if request.url.path == "/portal/recalls":
+    if request.url.path == "/portal/recalls" or request.url.path.startswith("/quality/"):
         resp.headers["Cache-Control"] = "no-store"
     return resp
 
@@ -446,6 +446,21 @@ def revoke_recall_portal_link(link_id: str, c: dict = Depends(claims)):
 
 
 _PORTAL_ASSETS = Path(__file__).resolve().parents[2] / "web"
+
+
+@app.get("/quality/dashboard", include_in_schema=False)
+def quality_dashboard_page():
+    return FileResponse(_PORTAL_ASSETS / "quality-dashboard.html", media_type="text/html")
+
+
+@app.get("/quality/dashboard.js", include_in_schema=False)
+def quality_dashboard_script():
+    return FileResponse(_PORTAL_ASSETS / "quality-dashboard.js", media_type="application/javascript")
+
+
+@app.get("/quality/dashboard.css", include_in_schema=False)
+def quality_dashboard_styles():
+    return FileResponse(_PORTAL_ASSETS / "quality-dashboard.css", media_type="text/css")
 
 
 @app.get("/portal/recalls", include_in_schema=False)
