@@ -725,6 +725,45 @@ class FinanceCore:
         demand = {row[0]: row[1] for row in demand_rows}
         output = []
         horizon = lead_time_days + safety_stock_days
+        planning_cutoff = (as_of_date + timedelta(days=horizon)).isoformat()
+        inbound_rows = self.conn.execute(
+            """SELECT pol.product_id,
+                      COALESCE(SUM(CASE
+                        WHEN po.status IN ('approved','partially_received')
+                         AND s.qualification_status='approved'
+                         AND po.expected_delivery_date BETWEEN ? AND ?
+                        THEN pol.ordered_quantity-pol.received_quantity ELSE 0 END),0),
+                      COALESCE(SUM(CASE
+                        WHEN po.status IN ('approved','partially_received')
+                         AND s.qualification_status='approved'
+                         AND po.expected_delivery_date<?
+                        THEN pol.ordered_quantity-pol.received_quantity ELSE 0 END),0),
+                      COALESCE(SUM(CASE
+                        WHEN po.status IN ('approved','partially_received')
+                         AND s.qualification_status='approved'
+                         AND po.expected_delivery_date IS NULL
+                        THEN pol.ordered_quantity-pol.received_quantity ELSE 0 END),0),
+                      COALESCE(SUM(CASE
+                        WHEN po.status IN ('approved','partially_received')
+                         AND s.qualification_status!='approved'
+                        THEN pol.ordered_quantity-pol.received_quantity ELSE 0 END),0)
+               FROM purchase_order_lines pol
+               JOIN purchase_orders po
+                 ON po.id=pol.purchase_order_id AND po.org_id=pol.org_id
+               JOIN suppliers s ON s.id=po.supplier_id AND s.org_id=po.org_id
+               WHERE pol.org_id=? AND po.status IN ('approved','partially_received')
+               GROUP BY pol.product_id""",
+            (today_text, planning_cutoff, today_text, org_id),
+        ).fetchall()
+        inbound = {
+            row[0]: {
+                "confirmed_within_horizon": row[1],
+                "overdue_open": row[2],
+                "undated_open": row[3],
+                "unqualified_supplier_open": row[4],
+            }
+            for row in inbound_rows
+        }
         for (product_id, name, on_hand, reserved, saleable_on_hand,
              saleable_reserved, quarantine_quantity, recalled_or_blocked_quantity,
              expired_quantity, expiring_30d_quantity) in products:
@@ -733,7 +772,11 @@ class FinanceCore:
             reorder_point = int(daily * horizon + 0.999999)
             available = max(saleable_on_hand - saleable_reserved, 0)
             excluded_stock = max(on_hand - saleable_on_hand, 0)
+            inbound_item = inbound.get(product_id, {})
+            confirmed_incoming = inbound_item.get("confirmed_within_horizon", 0)
+            projected_available = available + confirmed_incoming
             days_cover = round(available / daily, 1) if daily else None
+            projected_days_cover = round(projected_available / daily, 1) if daily else None
             alerts = []
             if quarantine_quantity:
                 alerts.append("quarantine_stock_excluded")
@@ -745,6 +788,14 @@ class FinanceCore:
                 alerts.append("released_stock_expiring_within_30_days")
             if excluded_stock and daily and available <= reorder_point:
                 alerts.append("saleable_stock_shortage")
+            if inbound_item.get("overdue_open", 0):
+                alerts.append("overdue_purchase_order_not_counted")
+            if inbound_item.get("undated_open", 0):
+                alerts.append("undated_purchase_order_not_counted")
+            if inbound_item.get("unqualified_supplier_open", 0):
+                alerts.append("unqualified_supplier_supply_not_counted")
+            if daily and projected_available <= reorder_point:
+                alerts.append("shortage_after_confirmed_inbound")
             output.append({
                 "product_id": product_id, "product_name": name,
                 "window_days": window_days, "shipped_quantity": shipped,
@@ -758,15 +809,21 @@ class FinanceCore:
                 "expired_stock": expired_quantity,
                 "expiring_within_30_days_stock": expiring_30d_quantity,
                 "excluded_from_saleable_stock": excluded_stock,
+                "confirmed_incoming_within_planning_horizon": confirmed_incoming,
+                "overdue_open_purchase_order_units": inbound_item.get("overdue_open", 0),
+                "undated_open_purchase_order_units": inbound_item.get("undated_open", 0),
+                "unqualified_supplier_open_units": inbound_item.get("unqualified_supplier_open", 0),
+                "projected_available_stock": projected_available,
+                "projected_days_of_cover": projected_days_cover,
                 "inventory_alerts": alerts,
                 "available_stock": available, "days_of_cover": days_cover,
                 "lead_time_days": lead_time_days,
                 "safety_stock_days": safety_stock_days,
                 "reorder_point_quantity": reorder_point,
-                "suggested_reorder_quantity": max(0, reorder_point - available),
-                "reorder_recommended": available <= reorder_point if daily else False,
+                "suggested_reorder_quantity": max(0, reorder_point - projected_available),
+                "reorder_recommended": projected_available <= reorder_point if daily else False,
                 "signal": "insufficient_demand_history" if not daily else (
-                    "reorder" if available <= reorder_point else "covered"
+                    "reorder" if projected_available <= reorder_point else "covered"
                 ),
             })
         return {
