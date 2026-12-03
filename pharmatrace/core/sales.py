@@ -305,6 +305,44 @@ class SalesCore:
                     "INSERT INTO sales_fulfillment_lines(id,org_id,fulfillment_id,sales_order_line_id,batch_id,quantity,movement_id) VALUES(?,?,?,?,?,?,?)",
                     (secrets.token_hex(12), org_id, fulfillment_id, line_id, batch_id, quantity, movement_id),
                 )
+                fulfillment_line_id = self.conn.execute(
+                    "SELECT id FROM sales_fulfillment_lines WHERE org_id=? AND fulfillment_id=? AND sales_order_line_id=? AND batch_id=? ORDER BY rowid DESC LIMIT 1",
+                    (org_id, fulfillment_id, line_id, batch_id),
+                ).fetchone()[0]
+                cost_layers = self.conn.execute(
+                    """SELECT id,remaining_quantity,unit_cost_minor,currency
+                       FROM inventory_cost_layers
+                       WHERE org_id=? AND warehouse_id=? AND batch_id=? AND remaining_quantity>0
+                       ORDER BY created_at,id""",
+                    (org_id, warehouse_id, batch_id),
+                ).fetchall()
+                cost_remaining = quantity
+                for layer_id, layer_remaining, unit_cost, cost_currency in cost_layers:
+                    if cost_remaining == 0:
+                        break
+                    take_cost = min(cost_remaining, layer_remaining)
+                    self.conn.execute(
+                        "UPDATE inventory_cost_layers SET remaining_quantity=remaining_quantity-? WHERE id=? AND org_id=?",
+                        (take_cost, layer_id, org_id),
+                    )
+                    self.conn.execute(
+                        """INSERT INTO sales_fulfillment_cost_allocations
+                           (id,org_id,fulfillment_line_id,cost_layer_id,quantity,
+                            unit_cost_minor,currency,allocated_at)
+                           VALUES(?,?,?,?,?,?,?,?)""",
+                        (secrets.token_hex(12), org_id, fulfillment_line_id,
+                         layer_id, take_cost, unit_cost, cost_currency, time.time()),
+                    )
+                    cost_remaining -= take_cost
+                if cost_remaining:
+                    self.conn.execute(
+                        """INSERT INTO sales_fulfillment_cost_allocations
+                           (id,org_id,fulfillment_line_id,cost_layer_id,quantity,
+                            unit_cost_minor,currency,allocated_at)
+                           VALUES(?,?,?,NULL,?,NULL,NULL,?)""",
+                        (secrets.token_hex(12), org_id, fulfillment_line_id,
+                         cost_remaining, time.time()),
+                    )
                 fulfilled_by_line[line_id] = fulfilled_by_line.get(line_id, 0) + quantity
             for line_id, quantity in fulfilled_by_line.items():
                 self.conn.execute(
