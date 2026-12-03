@@ -179,3 +179,12 @@ MIT
 - Concentration is calculated from ordered units on approved, non-draft/non-cancelled purchase orders from currently approved suppliers. The response identifies single-source products, high/moderate concentration, the leading supplier's share, and alternative suppliers that also have approved status and recent order history.
 - An alternative's historical order record does not prove present capacity, availability, delivery performance, product equivalence or regulatory interchangeability. This is a sourcing-exposure indicator, not a composite supplier risk score.
 - The Procurement Intelligence dashboard displays single-source exposure and evidence-backed alternative suppliers. No cross-currency price comparisons or inferred supplier capacity are used.
+
+### Explainable procurement decision engine
+- `GET /business/procurement/decision-engine` provides organization-scoped purchase recommendations under `procurement:read`.
+- Reuses the saleable-stock replenishment baseline, subtracting only approved inbound quantities from currently approved suppliers with delivery dates inside the configured lead-time horizon.
+- For products below their reorder point, supplier candidates are drawn only from currently approved suppliers with recorded purchase orders for the exact same product.
+- Quantity-weighted historical purchase prices are compared only within one currency. If multiple currencies exist, the engine deliberately withholds a ranked supplier candidate rather than inferring FX.
+- Delivery evidence is shown only where expected dates and receipt timestamps exist; missing delivery history remains explicitly unknown.
+- The dashboard displays proposed quantity, projected stock, reorder point, historical price candidate and delivery evidence. It does not create purchase orders or claim current supplier capacity, quality, availability or landed cost.
+- The recommendation is deterministic operational decision support based on fulfilled-unit run rate, not an ML forecast. Review seasonality, promotions, stock-outs, supplier capacity, product equivalence and final landed cost before placing an order.
