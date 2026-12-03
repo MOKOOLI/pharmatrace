@@ -196,6 +196,10 @@ class TestCommercialAnalytics(unittest.TestCase):
             "EUR", due_date,
         )
         self.inventory.approve_purchase_order(self.approver, "DIST-AN", "PO-OVERDUE")
+        self.assertEqual(
+            self.inventory.purchase_order(self.actor, "DIST-AN", "PO-OVERDUE")["expected_delivery_date"],
+            due_date,
+        )
         line_id = self.inventory.purchase_order(
             self.actor, "DIST-AN", "PO-OVERDUE"
         )["lines"][0]["id"]
