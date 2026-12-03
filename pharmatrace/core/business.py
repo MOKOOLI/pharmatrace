@@ -153,6 +153,26 @@ CREATE TABLE IF NOT EXISTS goods_receipts (
 );
 CREATE INDEX IF NOT EXISTS idx_purchase_orders_supplier ON purchase_orders(org_id, supplier_id, status);
 CREATE INDEX IF NOT EXISTS idx_goods_receipts_po ON goods_receipts(org_id, purchase_order_id, received_at);
+CREATE TABLE IF NOT EXISTS inventory_cost_layers (
+    id TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL,
+    goods_receipt_id TEXT NOT NULL,
+    warehouse_id TEXT NOT NULL,
+    batch_id TEXT NOT NULL,
+    quantity INTEGER NOT NULL CHECK (quantity > 0),
+    remaining_quantity INTEGER NOT NULL CHECK (remaining_quantity >= 0 AND remaining_quantity <= quantity),
+    unit_cost_minor INTEGER NOT NULL CHECK (unit_cost_minor >= 0),
+    currency TEXT NOT NULL,
+    created_at REAL NOT NULL,
+    UNIQUE(org_id, goods_receipt_id),
+    UNIQUE(id, org_id),
+    FOREIGN KEY(goods_receipt_id) REFERENCES goods_receipts(id),
+    FOREIGN KEY(warehouse_id, org_id) REFERENCES warehouses(id, org_id),
+    FOREIGN KEY(batch_id, org_id) REFERENCES batches(id, org_id)
+);
+CREATE INDEX IF NOT EXISTS idx_cost_layers_stock
+    ON inventory_cost_layers(org_id, warehouse_id, batch_id, created_at, id);
+
 CREATE INDEX IF NOT EXISTS idx_batches_expiry ON batches(org_id, expiry, status);
 CREATE INDEX IF NOT EXISTS idx_inventory_org_warehouse ON inventory_balances(org_id, warehouse_id);
 CREATE INDEX IF NOT EXISTS idx_movements_org_time ON inventory_movements(org_id, occurred_at);
