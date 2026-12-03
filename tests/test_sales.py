@@ -90,6 +90,70 @@ class TestSalesCore(unittest.TestCase):
         self.assertEqual(before, after)
         self.assertEqual(self.sales.sales_order(self.actor, "DIST-SALES", "SO-S2")["status"], "approved")
 
+    def test_return_intake_is_capped_and_stays_out_of_saleable_stock(self):
+        from pharmatrace.core.quality import QualityCore
+
+        self._approved_order("SO-RET", 4)
+        self.sales.fulfill_sales_order(
+            self.actor, "DIST-SALES", "SO-RET", "WH-S", "return-origin-1"
+        )
+        line_id = self.sales.sales_order(self.actor, "DIST-SALES", "SO-RET")["lines"][0]["id"]
+        quality = QualityCore(self.trace.conn, self.trace.ledger, self.inventory)
+        quality.register_customer_return(
+            self.actor, "DIST-SALES", "RET-1", "SO-RET", line_id, "BATCH-S1", 2,
+            "Temperature excursion reported by customer",
+        )
+        with self.assertRaises(BusinessError):
+            quality.register_customer_return(
+                self.actor, "DIST-SALES", "RET-2", "SO-RET", line_id, "BATCH-S1", 3,
+                "Duplicate quantity claim",
+            )
+        quality.review_customer_return(
+            claims(Role.DISTRIBUTOR, "DIST-SALES", "qa-reviewer"), "DIST-SALES", "RET-1", "quarantined"
+        )
+        record = quality.return_record(self.actor, "DIST-SALES", "RET-1")
+        self.assertEqual(record["status"], "quarantined")
+        balance = self.trace.conn.execute(
+            "SELECT on_hand FROM inventory_balances WHERE org_id='DIST-SALES' AND warehouse_id='WH-S' AND batch_id='BATCH-S1'"
+        ).fetchone()[0]
+        self.assertEqual(balance, 0)
+
+    def test_recall_report_identifies_downstream_customers_and_holds_batch(self):
+        from pharmatrace.core.quality import QualityCore
+
+        self._approved_order("SO-REC", 4)
+        self.sales.fulfill_sales_order(
+            self.actor, "DIST-SALES", "SO-REC", "WH-S", "recall-origin-1"
+        )
+        quality = QualityCore(self.trace.conn, self.trace.ledger, self.inventory)
+        quality.create_recall(
+            self.quality, "DIST-SALES", "REC-1", ["BATCH-S1"],
+            "Suspected quality defect", "critical",
+        )
+        report = quality.recall_report(self.actor, "DIST-SALES", "REC-1")
+        self.assertEqual(report["status"], "open")
+        self.assertEqual(report["batches"], ["BATCH-S1"])
+        self.assertEqual(len(report["affected_shipments"]), 1)
+        self.assertEqual(report["affected_shipments"][0]["customer_id"], "CUST-S1")
+        self.assertEqual(report["affected_shipments"][0]["quantity_shipped"], 4)
+        status = self.trace.conn.execute(
+            "SELECT status FROM batches WHERE id='BATCH-S1'"
+        ).fetchone()[0]
+        self.assertEqual(status, "recalled")
+
+    def test_recall_is_atomic_for_unknown_batch(self):
+        from pharmatrace.core.quality import QualityCore
+
+        quality = QualityCore(self.trace.conn, self.trace.ledger, self.inventory)
+        with self.assertRaises(BusinessError):
+            quality.create_recall(
+                self.quality, "DIST-SALES", "REC-BAD", ["BATCH-S1", "UNKNOWN"],
+                "Batch mismatch", "high",
+            )
+        self.assertIsNone(self.trace.conn.execute(
+            "SELECT id FROM recall_cases WHERE id='REC-BAD'"
+        ).fetchone())
+
     def test_cross_tenant_sales_access_is_denied(self):
         other = claims(Role.DISTRIBUTOR, "OTHER-ORG", "other-user")
         with self.assertRaises(AuthError):
