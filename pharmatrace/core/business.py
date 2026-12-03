@@ -1106,13 +1106,13 @@ class BusinessCore:
             ).fetchone()
             if not product:
                 raise BusinessError("active product not found in this organization")
-            placeholders = ",".join("?" for _ in normalized_ids)
-            approved = {
+            approved_in_org = {
                 row[0] for row in self.conn.execute(
-                    f"SELECT id FROM suppliers WHERE org_id=? AND qualification_status='approved' AND id IN ({placeholders})",
-                    (org_id, *normalized_ids),
+                    "SELECT id FROM suppliers WHERE org_id=? AND qualification_status='approved'",
+                    (org_id,),
                 ).fetchall()
             }
+            approved = approved_in_org.intersection(normalized_ids)
             if approved != set(normalized_ids):
                 raise BusinessError("all invited suppliers must be currently approved in this organization")
             now = time.time()
