@@ -169,3 +169,6 @@ MIT
 - The report also exposes physical on-hand/reserved quantities, saleable on-hand/reserved quantities, excluded quantities, and released units expiring within 30 days. Product-level alerts flag excluded stock and potential saleable-stock shortages.
 - Demand remains based on fulfilled units over the selected trailing window. The output is a transparent operational baseline, not a statistical forecast or automatic purchase instruction.
 - The Procurement Intelligence dashboard includes an early-warning panel for reorder candidates, excluded stock and near-expiry stock.
+
+- Shortage risk now offsets projected demand with only outstanding quantities on approved/partially received purchase orders from currently approved suppliers whose expected delivery dates fall within the configured planning horizon. Overdue, undated and orders from suppliers no longer approved are disclosed separately and never counted as dependable inbound stock.
+- The replenishment response reports confirmed incoming units, projected available units and projected days of cover. Suggested reorder quantity is calculated after this conservative inbound adjustment; this is still a deterministic planning baseline, not a forecast of delivery certainty.
