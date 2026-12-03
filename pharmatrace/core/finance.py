@@ -396,3 +396,204 @@ class FinanceCore:
             })
             item[bucket] += row[5]
         return {"as_of": cutoff.isoformat(), "invoices": invoices, "totals_by_currency": totals}
+
+
+    def profitability_report(self, claims: dict, org_id: str) -> dict:
+        """Gross contribution by product/customer; never mixes currencies."""
+        org_id = self._tenant(claims, org_id, "finance:read")
+        rows = self.conn.execute(
+            """SELECT bp.id,bp.name,c.id,c.legal_name,so.currency,a.currency,
+                      SUM(a.quantity*sol.unit_price_minor),
+                      SUM(CASE WHEN a.unit_cost_minor IS NOT NULL
+                                    AND a.currency=so.currency
+                               THEN a.quantity*a.unit_cost_minor ELSE 0 END),
+                      SUM(CASE WHEN a.unit_cost_minor IS NULL
+                                    OR a.currency IS NULL
+                                    OR a.currency!=so.currency
+                               THEN a.quantity ELSE 0 END),
+                      SUM(CASE WHEN a.unit_cost_minor IS NOT NULL
+                                    AND a.currency=so.currency
+                               THEN a.quantity ELSE 0 END),
+                      SUM(a.quantity)
+               FROM sales_fulfillment_cost_allocations a
+               JOIN sales_fulfillment_lines fl
+                 ON fl.id=a.fulfillment_line_id
+               JOIN sales_order_lines sol
+                 ON sol.id=fl.sales_order_line_id AND sol.org_id=fl.org_id
+               JOIN sales_fulfillments sf
+                 ON sf.id=fl.fulfillment_id AND sf.org_id=fl.org_id
+               JOIN sales_orders so
+                 ON so.id=sf.sales_order_id AND so.org_id=sf.org_id
+               JOIN customers c ON c.id=so.customer_id AND c.org_id=so.org_id
+               JOIN business_products bp ON bp.id=sol.product_id AND bp.org_id=sol.org_id
+               WHERE a.org_id=?
+               GROUP BY bp.id,bp.name,c.id,c.legal_name,so.currency,a.currency
+               ORDER BY bp.name,c.legal_name,so.currency,a.currency""",
+            (org_id,),
+        ).fetchall()
+        details = []
+        products = {}
+        customers = {}
+        for row in rows:
+            product_id, product_name, customer_id, customer_name = row[:4]
+            sales_currency, cost_currency = row[4], row[5]
+            revenue, same_currency_cogs, uncosted_qty, costed_qty, quantity = row[6:11]
+            comparable = cost_currency == sales_currency and uncosted_qty == 0
+            gross_profit = revenue - same_currency_cogs if comparable else None
+            margin_bps = round(gross_profit * 10000 / revenue) if gross_profit is not None and revenue else None
+            item = {
+                "product_id": product_id, "product_name": product_name,
+                "customer_id": customer_id, "customer_name": customer_name,
+                "sales_currency": sales_currency, "cost_currency": cost_currency,
+                "quantity": quantity, "revenue_minor": revenue,
+                "cost_minor": same_currency_cogs if cost_currency == sales_currency else None,
+                "costed_quantity": costed_qty, "uncosted_or_fx_quantity": uncosted_qty,
+                "gross_profit_minor": gross_profit, "gross_margin_bps": margin_bps,
+                "margin_comparable": comparable,
+            }
+            details.append(item)
+            for bucket, key, name in (
+                (products, product_id, product_name),
+                (customers, customer_id, customer_name),
+            ):
+                aggregate = bucket.setdefault((key, sales_currency), {
+                    "id": key, "name": name, "currency": sales_currency,
+                    "quantity": 0, "revenue_minor": 0, "comparable_cost_minor": 0,
+                    "comparable_revenue_minor": 0, "uncosted_or_fx_quantity": 0,
+                })
+                aggregate["quantity"] += quantity
+                aggregate["revenue_minor"] += revenue
+                aggregate["uncosted_or_fx_quantity"] += uncosted_qty
+                if comparable:
+                    aggregate["comparable_cost_minor"] += same_currency_cogs
+                    aggregate["comparable_revenue_minor"] += revenue
+        def finalize(bucket):
+            output = []
+            for item in bucket.values():
+                if item["uncosted_or_fx_quantity"] == 0:
+                    item["gross_profit_minor"] = item["revenue_minor"] - item["comparable_cost_minor"]
+                    item["gross_margin_bps"] = (
+                        round(item["gross_profit_minor"] * 10000 / item["revenue_minor"])
+                        if item["revenue_minor"] else None
+                    )
+                    item["margin_comparable"] = True
+                else:
+                    item["gross_profit_minor"] = None
+                    item["gross_margin_bps"] = None
+                    item["margin_comparable"] = False
+                item.pop("comparable_cost_minor")
+                item.pop("comparable_revenue_minor")
+                output.append(item)
+            return sorted(output, key=lambda x: (x["name"], x["currency"]))
+        return {
+            "method": "fulfilled revenue less receipt-layer acquisition cost",
+            "scope_note": "Excludes freight, insurance, duties, rebates, discounts, tax and overhead. FX conversion is not performed.",
+            "details": details,
+            "by_product": finalize(products),
+            "by_customer": finalize(customers),
+        }
+
+    def inventory_capital_report(self, claims: dict, org_id: str) -> dict:
+        org_id = self._tenant(claims, org_id, "finance:read")
+        stock_rows = self.conn.execute(
+            """SELECT bp.id,bp.name,SUM(ib.on_hand),SUM(ib.reserved)
+               FROM inventory_balances ib
+               JOIN batches b ON b.id=ib.batch_id AND b.org_id=ib.org_id
+               JOIN business_products bp ON bp.id=b.product_id AND bp.org_id=b.org_id
+               WHERE ib.org_id=?
+               GROUP BY bp.id,bp.name ORDER BY bp.name""", (org_id,)
+        ).fetchall()
+        cost_rows = self.conn.execute(
+            """SELECT bp.id,l.currency,SUM(l.remaining_quantity),
+                      SUM(l.remaining_quantity*l.unit_cost_minor)
+               FROM inventory_cost_layers l
+               JOIN batches b ON b.id=l.batch_id AND b.org_id=l.org_id
+               JOIN business_products bp ON bp.id=b.product_id AND bp.org_id=b.org_id
+               WHERE l.org_id=? AND l.remaining_quantity>0
+               GROUP BY bp.id,l.currency""", (org_id,)
+        ).fetchall()
+        costs = {}
+        for product_id, currency, quantity, value in cost_rows:
+            costs.setdefault(product_id, []).append({
+                "currency": currency, "costed_quantity": quantity,
+                "inventory_cost_minor": value,
+            })
+        result = []
+        for product_id, name, on_hand, reserved in stock_rows:
+            layers = costs.get(product_id, [])
+            costed = sum(x["costed_quantity"] for x in layers)
+            result.append({
+                "product_id": product_id, "product_name": name,
+                "on_hand_quantity": on_hand, "reserved_quantity": reserved,
+                "available_quantity": on_hand - reserved,
+                "cost_layers_by_currency": layers,
+                "uncosted_or_reconciliation_quantity": on_hand - costed,
+                "valuation_complete": on_hand == costed and len({x["currency"] for x in layers}) <= 1,
+            })
+        return {
+            "products": result,
+            "scope_note": "Inventory capital is valued from remaining purchase-receipt cost layers. Manual stock adjustments/receipts without procurement provenance are shown as reconciliation quantity.",
+        }
+
+    def replenishment_report(
+        self, claims: dict, org_id: str, window_days: int = 90,
+        lead_time_days: int = 30, safety_stock_days: int = 14,
+    ) -> dict:
+        org_id = self._tenant(claims, org_id, "finance:read")
+        for value, label, minimum, maximum in (
+            (window_days, "window_days", 7, 365),
+            (lead_time_days, "lead_time_days", 0, 365),
+            (safety_stock_days, "safety_stock_days", 0, 365),
+        ):
+            if isinstance(value, bool) or not isinstance(value, int) or not minimum <= value <= maximum:
+                raise BusinessError(f"{label} must be between {minimum} and {maximum}")
+        cutoff = time.time() - window_days * 86400
+        products = self.conn.execute(
+            """SELECT bp.id,bp.name,COALESCE(SUM(ib.on_hand),0),
+                      COALESCE(SUM(ib.reserved),0)
+               FROM business_products bp
+               LEFT JOIN batches b ON b.product_id=bp.id AND b.org_id=bp.org_id
+               LEFT JOIN inventory_balances ib
+                 ON ib.batch_id=b.id AND ib.org_id=b.org_id
+               WHERE bp.org_id=? AND bp.active=1
+               GROUP BY bp.id,bp.name ORDER BY bp.name""", (org_id,)
+        ).fetchall()
+        demand_rows = self.conn.execute(
+            """SELECT sol.product_id,SUM(fl.quantity)
+               FROM sales_fulfillment_lines fl
+               JOIN sales_fulfillments sf
+                 ON sf.id=fl.fulfillment_id AND sf.org_id=fl.org_id
+               JOIN sales_order_lines sol
+                 ON sol.id=fl.sales_order_line_id AND sol.org_id=fl.org_id
+               WHERE fl.org_id=? AND sf.fulfilled_at>=?
+               GROUP BY sol.product_id""", (org_id, cutoff)
+        ).fetchall()
+        demand = {row[0]: row[1] for row in demand_rows}
+        output = []
+        horizon = lead_time_days + safety_stock_days
+        for product_id, name, on_hand, reserved in products:
+            shipped = demand.get(product_id, 0)
+            daily = shipped / window_days
+            reorder_point = int(daily * horizon + 0.999999)
+            available = on_hand - reserved
+            days_cover = round(available / daily, 1) if daily else None
+            output.append({
+                "product_id": product_id, "product_name": name,
+                "window_days": window_days, "shipped_quantity": shipped,
+                "average_daily_demand": round(daily, 4),
+                "available_stock": available, "days_of_cover": days_cover,
+                "lead_time_days": lead_time_days,
+                "safety_stock_days": safety_stock_days,
+                "reorder_point_quantity": reorder_point,
+                "suggested_reorder_quantity": max(0, reorder_point - available),
+                "reorder_recommended": available <= reorder_point if daily else False,
+                "signal": "insufficient_demand_history" if not daily else (
+                    "reorder" if available <= reorder_point else "covered"
+                ),
+            })
+        return {
+            "as_of": date.today().isoformat(),
+            "demand_method": f"trailing {window_days}-day fulfilled-unit run rate",
+            "products": output,
+            "scope_note": "A transparent baseline, not a statistical/ML forecast. Configure lead time and safety stock for each SKU and review seasonality, promotions and stock-outs before purchase decisions.",
+        }
