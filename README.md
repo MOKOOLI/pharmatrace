@@ -161,3 +161,11 @@ MIT
 - Purchase orders now accept optional `expected_delivery_date` in strict `YYYY-MM-DD` format. Existing databases are migrated additively when the business core initializes; existing purchase orders remain undated and are excluded from delivery scoring.
 - Added organization-authenticated supplier and procurement workflow routes: `POST /business/suppliers`, `PUT /business/suppliers/{supplier_id}/qualification`, `POST /business/purchase-orders`, `GET /business/purchase-orders/{order_id}`, `POST /business/purchase-orders/{order_id}/approve`, and `POST /business/purchase-orders/{order_id}/lines/{line_id}/receipts`.
 - Supplier delivery performance is calculated only for approved/non-cancelled orders whose expected date is earlier than the UTC reporting date. On-time units are receipt quantities timestamped on or before the expected date; outstanding units on past-due open orders are reported separately. Orders without a due date are excluded, not treated as late.
+
+ 
+### Saleable-stock and shortage early warning
+- `GET /business/procurement/stock-risk` exposes the existing replenishment baseline under `procurement:read` for procurement users; the finance replenishment route remains protected by `finance:read`.
+- Saleable availability now includes only released, unexpired batches and subtracts reservations on those batches. Quarantined, recalled, blocked and expired quantities are reported separately and excluded from saleable stock.
+- The report also exposes physical on-hand/reserved quantities, saleable on-hand/reserved quantities, excluded quantities, and released units expiring within 30 days. Product-level alerts flag excluded stock and potential saleable-stock shortages.
+- Demand remains based on fulfilled units over the selected trailing window. The output is a transparent operational baseline, not a statistical forecast or automatic purchase instruction.
+- The Procurement Intelligence dashboard includes an early-warning panel for reorder candidates, excluded stock and near-expiry stock.
