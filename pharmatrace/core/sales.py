@@ -207,14 +207,19 @@ class SalesCore:
                            FROM sales_orders so JOIN sales_order_lines sol
                              ON sol.sales_order_id=so.id AND sol.org_id=so.org_id
                            WHERE so.org_id=? AND so.customer_id=? AND so.currency=?
-                             AND so.status IN ('draft','approved','partially_fulfilled','fulfilled')
+                             AND so.status IN ('approved','partially_fulfilled')
                              AND NOT EXISTS (
                                SELECT 1 FROM ar_invoices i
                                WHERE i.org_id=so.org_id AND i.sales_order_id=so.id
                              )""",
                         (org_id, row[2], terms[1]),
                     ).fetchone()[0]
-                    if receivables + open_orders > terms[0]:
+                    current_order_value = self.conn.execute(
+                        """SELECT COALESCE(SUM(ordered_quantity*unit_price_minor),0)
+                           FROM sales_order_lines WHERE org_id=? AND sales_order_id=?""",
+                        (org_id, order_id),
+                    ).fetchone()[0]
+                    if receivables + open_orders + current_order_value > terms[0]:
                         raise BusinessError("customer credit limit would be exceeded")
             self.conn.execute(
                 "UPDATE sales_orders SET status='approved',approved_by=?,approved_at=? WHERE id=? AND org_id=?",
