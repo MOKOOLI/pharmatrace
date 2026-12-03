@@ -673,8 +673,9 @@ class FinanceCore:
     def replenishment_report(
         self, claims: dict, org_id: str, window_days: int = 90,
         lead_time_days: int = 30, safety_stock_days: int = 14,
+        permission: str = "finance:read",
     ) -> dict:
-        org_id = self._tenant(claims, org_id, "finance:read")
+        org_id = self._tenant(claims, org_id, permission)
         for value, label, minimum, maximum in (
             (window_days, "window_days", 7, 365),
             (lead_time_days, "lead_time_days", 0, 365),
