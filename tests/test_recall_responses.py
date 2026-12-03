@@ -142,6 +142,77 @@ class TestRecallCustomerResponses(unittest.TestCase):
                 "acknowledged", idempotency_key="pharmacy-write",
             )
 
+    def test_scoped_portal_exposes_only_invited_customer_batch_and_records_response(self):
+        self.sales.register_customer(
+            self.actor, "DIST-RECALL", "CUST-OTHER", "Other Pharmacy", "pharmacy"
+        )
+        self.sales.create_sales_order(
+            self.actor, "DIST-RECALL", "SO-OTHER", "CUST-OTHER",
+            [{"product_id": "PROD-R", "quantity": 2, "unit_price_minor": 250}],
+        )
+        self.sales.approve_sales_order(self.approver, "DIST-RECALL", "SO-OTHER")
+        self.sales.fulfill_sales_order(
+            self.actor, "DIST-RECALL", "SO-OTHER", "WH-R", "fulfil-other"
+        )
+        created = self.quality.create_recall_portal_link(
+            self.actor, "DIST-RECALL", "REC-R", "CUST-R", "BATCH-R", 3600
+        )
+        token = created["token"]
+        self.assertEqual(created["delivery_status"], "not_sent")
+        stored_hash = self.trace.conn.execute(
+            "SELECT token_hash FROM recall_portal_links WHERE id=?",
+            (created["portal_link_id"],),
+        ).fetchone()[0]
+        import hashlib
+        self.assertNotEqual(stored_hash, token)
+        self.assertEqual(stored_hash, hashlib.sha256(token.encode()).hexdigest())
+
+        summary = self.quality.recall_portal_summary(token)
+        self.assertEqual(summary["customer_name"], "Community Pharmacy")
+        self.assertEqual(summary["lot"], "LOT-R")
+        self.assertEqual(summary["quantity_shipped_in_recorded_fulfilments"], 4)
+        self.assertNotIn("CUST-OTHER", str(summary))
+        submitted = self.quality.submit_recall_portal_response(
+            token, "acknowledged", idempotency_key="portal-ack-001"
+        )
+        self.assertTrue(submitted["recorded"])
+        history = self.quality.recall_customer_response_history(
+            self.actor, "DIST-RECALL", "REC-R"
+        )
+        self.assertEqual(history["events"][0]["recorded_by"],
+                         "recall-portal:" + created["portal_link_id"])
+
+    def test_portal_link_is_revocable_and_cannot_be_issued_for_unshipped_customer(self):
+        with self.assertRaises(BusinessError):
+            self.quality.create_recall_portal_link(
+                self.actor, "DIST-RECALL", "REC-R", "UNKNOWN-CUSTOMER", "BATCH-R"
+            )
+        created = self.quality.create_recall_portal_link(
+            self.actor, "DIST-RECALL", "REC-R", "CUST-R", "BATCH-R"
+        )
+        self.quality.revoke_recall_portal_link(
+            self.actor, "DIST-RECALL", created["portal_link_id"]
+        )
+        with self.assertRaises(BusinessError):
+            self.quality.recall_portal_summary(created["token"])
+        with self.assertRaises(BusinessError):
+            self.quality.submit_recall_portal_response(
+                created["token"], "no_stock", idempotency_key="revoked-portal"
+            )
+
+    def test_reissuing_portal_link_revokes_previous_customer_batch_link(self):
+        first = self.quality.create_recall_portal_link(
+            self.actor, "DIST-RECALL", "REC-R", "CUST-R", "BATCH-R"
+        )
+        second = self.quality.create_recall_portal_link(
+            self.actor, "DIST-RECALL", "REC-R", "CUST-R", "BATCH-R"
+        )
+        with self.assertRaises(BusinessError):
+            self.quality.recall_portal_summary(first["token"])
+        self.assertEqual(
+            self.quality.recall_portal_summary(second["token"])["recall_id"], "REC-R"
+        )
+
     def test_mixed_batch_statuses_are_preserved_during_recall_creation(self):
         expiry = (date.today() + timedelta(days=180)).isoformat()
         self.inventory.create_batch(
