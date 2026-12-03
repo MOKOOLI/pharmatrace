@@ -106,7 +106,7 @@ CREATE TABLE IF NOT EXISTS suppliers (
     qualification_status TEXT NOT NULL DEFAULT 'pending'
       CHECK (qualification_status IN ('pending','approved','suspended','rejected')),
     created_at REAL NOT NULL,
-    UNIQUE(org_id, id)
+    UNIQUE(id, org_id)
 );
 CREATE TABLE IF NOT EXISTS purchase_orders (
     id TEXT PRIMARY KEY,
