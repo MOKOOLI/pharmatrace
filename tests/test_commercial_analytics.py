@@ -181,7 +181,7 @@ class TestCommercialAnalytics(unittest.TestCase):
         )
         product = report["products"][0]
         self.assertEqual(product["available_stock"], 4)
-        self.assertEqual(product["confirmed_incoming_within_planning_horizon"], 10)
+        self.assertEqual(product["confirmed_incoming_within_lead_time"], 10)
         self.assertEqual(product["projected_available_stock"], 14)
         self.assertEqual(product["reorder_point_quantity"], 7)
         self.assertEqual(product["suggested_reorder_quantity"], 0)
@@ -211,7 +211,7 @@ class TestCommercialAnalytics(unittest.TestCase):
             lead_time_days=30, safety_stock_days=14,
         )
         product = report["products"][0]
-        self.assertEqual(product["confirmed_incoming_within_planning_horizon"], 0)
+        self.assertEqual(product["confirmed_incoming_within_lead_time"], 0)
         self.assertEqual(product["overdue_open_purchase_order_units"], 20)
         self.assertEqual(product["undated_open_purchase_order_units"], 30)
         self.assertEqual(product["projected_available_stock"], 4)
