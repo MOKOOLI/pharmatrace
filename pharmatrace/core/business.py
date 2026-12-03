@@ -1265,14 +1265,14 @@ class BusinessCore:
         order_id = _identifier(order_id, "purchase order id")
         with self._transaction():
             rfq = self.conn.execute(
-                """SELECT product_id,requested_quantity,currency,status
+                """SELECT product_id,requested_quantity,currency,status,closing_date
                    FROM procurement_rfqs WHERE id=? AND org_id=?""",
                 (rfq_id, org_id),
             ).fetchone()
             if not rfq:
                 raise BusinessError("unknown RFQ")
-            if rfq[3] != "open":
-                raise BusinessError("only open RFQs can be awarded")
+            if rfq[3] != "open" or rfq[4] < date.today().isoformat():
+                raise BusinessError("only open, unexpired RFQs can be awarded")
             quote = self.conn.execute(
                 """SELECT q.supplier_id,q.unit_price_minor,q.currency,q.minimum_order_quantity,
                           q.lead_time_days,q.valid_until,s.qualification_status
