@@ -832,3 +832,123 @@ class FinanceCore:
             "products": output,
             "scope_note": "A transparent baseline, not a statistical/ML forecast. Configure lead time and safety stock for each SKU and review seasonality, promotions and stock-outs before purchase decisions.",
         }
+
+
+    def procurement_decision_engine(
+        self, claims: dict, org_id: str, window_days: int = 90,
+        lead_time_days: int = 30, safety_stock_days: int = 14,
+    ) -> dict:
+        """Explainable reorder candidates joined to qualified-supplier price evidence."""
+        org_id = self._tenant(claims, org_id, "procurement:read")
+        stock = self.replenishment_report(
+            claims, org_id, window_days, lead_time_days, safety_stock_days,
+            permission="procurement:read",
+        )
+        today = date.today().isoformat()
+        decisions = []
+        for product in stock["products"]:
+            if not product["reorder_recommended"] or product["suggested_reorder_quantity"] <= 0:
+                continue
+            rows = self.conn.execute(
+                """SELECT s.id,s.legal_name,po.currency,
+                          SUM(pol.ordered_quantity),
+                          SUM(pol.ordered_quantity*pol.unit_price_minor),
+                          COUNT(DISTINCT po.id)
+                   FROM suppliers s
+                   JOIN purchase_orders po ON po.supplier_id=s.id AND po.org_id=s.org_id
+                   JOIN purchase_order_lines pol
+                     ON pol.purchase_order_id=po.id AND pol.org_id=po.org_id
+                   WHERE s.org_id=? AND s.qualification_status='approved'
+                     AND pol.product_id=?
+                     AND po.status IN ('approved','partially_received','received')
+                   GROUP BY s.id,s.legal_name,po.currency
+                   HAVING SUM(pol.ordered_quantity)>0
+                   ORDER BY po.currency,s.legal_name COLLATE NOCASE""",
+                (org_id, product["product_id"]),
+            ).fetchall()
+            candidates = []
+            for supplier_id, supplier_name, currency, units, value, order_count in rows:
+                delivery = self.conn.execute(
+                    """SELECT COALESCE(SUM(pol.ordered_quantity),0),
+                              COALESCE(SUM((SELECT SUM(gr.quantity)
+                                FROM goods_receipts gr
+                                WHERE gr.line_id=pol.id AND gr.org_id=pol.org_id
+                                  AND date(gr.received_at,'unixepoch')<=po.expected_delivery_date)),0)
+                       FROM purchase_orders po
+                       JOIN purchase_order_lines pol
+                         ON pol.purchase_order_id=po.id AND pol.org_id=po.org_id
+                       WHERE po.org_id=? AND po.supplier_id=? AND pol.product_id=?
+                         AND po.status IN ('approved','partially_received','received')
+                         AND po.expected_delivery_date IS NOT NULL
+                         AND po.expected_delivery_date<?""",
+                    (org_id, supplier_id, product["product_id"], today),
+                ).fetchone()
+                due_units, on_time_units = delivery or (0, 0)
+                candidates.append({
+                    "supplier_id": supplier_id,
+                    "supplier_name": supplier_name,
+                    "currency": currency,
+                    "weighted_unit_price_minor": round(value / units, 2),
+                    "historical_ordered_units": units,
+                    "historical_order_count": order_count,
+                    "on_time_delivery_percent": round(on_time_units * 100 / due_units, 1) if due_units else None,
+                    "delivery_evidence_units": due_units,
+                    "price_basis": "quantity-weighted historical purchase-order unit price; same product and currency",
+                })
+            currencies = sorted({item["currency"] for item in candidates})
+            candidate_supplier = None
+            selection_status = "no_comparable_supplier_price"
+            if candidates and len(currencies) == 1:
+                ranked = sorted(candidates, key=lambda item: (
+                    item["weighted_unit_price_minor"],
+                    -(item["on_time_delivery_percent"] if item["on_time_delivery_percent"] is not None else -1),
+                    item["supplier_name"].casefold(),
+                ))
+                candidate_supplier = ranked[0]
+                selection_status = "lowest_observed_price_candidate"
+            elif candidates and len(currencies) > 1:
+                selection_status = "multiple_currencies_not_comparable"
+            rationale = [
+                f"saleable stock after dependable inbound: {product['projected_available_stock']} units",
+                f"reorder point: {product['reorder_point_quantity']} units",
+                f"fulfilled-unit demand over {window_days} days; lead time {lead_time_days} days; safety stock {safety_stock_days} days",
+            ]
+            warnings = []
+            if product["overdue_open_purchase_order_units"]:
+                warnings.append("overdue_inbound_excluded")
+            if product["undated_open_purchase_order_units"]:
+                warnings.append("undated_inbound_excluded")
+            if product["unqualified_supplier_open_units"]:
+                warnings.append("unqualified_supplier_inbound_excluded")
+            if not candidates:
+                warnings.append("no_approved_supplier_price_history")
+            if len(currencies) > 1:
+                warnings.append("cross_currency_comparison_blocked")
+            if candidate_supplier and candidate_supplier["on_time_delivery_percent"] is None:
+                warnings.append("delivery_evidence_insufficient")
+            warnings.append("candidate_is_not_a_purchase_order_or_capacity_confirmation")
+            decisions.append({
+                "product_id": product["product_id"],
+                "product_name": product["product_name"],
+                "recommended_order_quantity": product["suggested_reorder_quantity"],
+                "currency_comparison_status": selection_status,
+                "candidate_supplier": candidate_supplier,
+                "supplier_candidates": candidates,
+                "supplier_candidate_count": len(candidates),
+                "price_currencies_observed": currencies,
+                "stock_position": product,
+                "rationale": rationale,
+                "warnings": warnings,
+            })
+        return {
+            "as_of": stock["as_of"],
+            "parameters": {
+                "window_days": window_days,
+                "lead_time_days": lead_time_days,
+                "safety_stock_days": safety_stock_days,
+            },
+            "decision_count": len(decisions),
+            "decisions": decisions,
+            "methodology": "Deterministic decision support from released unexpired saleable stock, fulfilled-unit run rate, conservatively qualified inbound purchase orders, and same-product/same-currency historical PO prices. A low observed price is a sourcing candidate only; it is not a capacity, quality, availability, landed-cost or delivery guarantee. No purchase order is created.",
+            "scope": "organization",
+        }
