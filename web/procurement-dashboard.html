@@ -81,6 +81,46 @@
         <div class="table-wrap"><table><thead><tr><th>محصول</th><th>مقدار پیشنهادی</th><th>موجودی پس از ورودی</th><th>نقطه سفارش</th><th>نامزد قیمتی</th><th>ارز</th><th>قیمت وزنی</th><th>تحویل به‌موقع</th><th>وضعیت شواهد</th></tr></thead><tbody id="decision-rows"><tr><td colspan="9" class="empty">در حال آماده‌سازی پیشنهادها…</td></tr></tbody></table></div>
         <p class="tiny muted">نامزد قیمتی به معنی بهترین تأمین‌کننده یا تضمین ظرفیت، کیفیت، موجودی و تحویل نیست. قیمت تاریخی، هزینه نهایی خرید (landed cost) را الزاماً نشان نمی‌دهد. هیچ سفارش خریدی خودکار ایجاد نمی‌شود.</p>
       </section>
+      <section class="panel" id="rfq-panel">
+        <div class="panel-heading"><div><div class="eyebrow">REQUEST FOR QUOTATION</div><h2>استعلام رسمی قیمت (RFQ)</h2><p class="muted">دعوت از تأمین‌کنندگان تأییدشده، ثبت پیشنهاد و تبدیل انتخاب نهایی به پیش‌نویس سفارش</p></div></div>
+        <div id="rfq-error" class="error-banner" hidden role="alert"></div>
+        <div class="subheading">۱. ایجاد درخواست استعلام</div>
+        <form id="rfq-create-form" class="rfq-grid">
+          <label>شناسه درخواست<input id="rfq-new-id" required maxlength="64" placeholder="RFQ-2026-001"></label>
+          <label>شناسه محصول<input id="rfq-product-id" required maxlength="64" placeholder="PRODUCT-001"></label>
+          <label>مقدار موردنیاز<input id="rfq-quantity" type="number" min="1" max="1000000" required value="100"></label>
+          <label>ارز<select id="rfq-currency"><option>EUR</option><option>USD</option><option>GBP</option><option>IRR</option><option>AED</option></select></label>
+          <label>مهلت دریافت پیشنهاد<input id="rfq-closing-date" type="date" required></label>
+          <label class="wide">شناسه تأمین‌کنندگان تأییدشده (با کاما جدا کنید)<input id="rfq-suppliers" required placeholder="SUP-001, SUP-002"></label>
+          <button class="button primary" type="submit">ایجاد RFQ و دعوت</button>
+        </form>
+        <div class="divider-line"></div>
+        <div class="subheading">۲. ثبت پیشنهاد دریافتی از تأمین‌کننده</div>
+        <form id="rfq-quote-form" class="rfq-grid">
+          <label>شناسه RFQ<input id="quote-rfq-id" required maxlength="64"></label>
+          <label>شناسه تأمین‌کننده دعوت‌شده<input id="quote-supplier-id" required maxlength="64"></label>
+          <label>قیمت واحد (واحد خرد ارز)<input id="quote-price" type="number" min="0" max="1000000000000" required></label>
+          <label>ارز<select id="quote-currency"><option>EUR</option><option>USD</option><option>GBP</option><option>IRR</option><option>AED</option></select></label>
+          <label>حداقل مقدار سفارش<input id="quote-moq" type="number" min="1" max="1000000" required value="1"></label>
+          <label>زمان تأمین (روز)<input id="quote-lead" type="number" min="1" max="730" required value="14"></label>
+          <label>اعتبار پیشنهاد تا<input id="quote-valid-until" type="date" required></label>
+          <label class="wide">یادداشت<input id="quote-notes" maxlength="1000" placeholder="شرایط حمل، زنجیره سرد، بسته‌بندی…"></label>
+          <button class="button" type="submit">ثبت پیشنهاد قیمت</button>
+        </form>
+        <div class="divider-line"></div>
+        <div class="subheading">۳. مشاهده و مقایسه پیشنهادها</div>
+        <form id="rfq-load-form" class="filters"><input id="rfq-load-id" required placeholder="شناسه RFQ برای مشاهده"><button class="button" type="submit">بارگذاری استعلام</button></form>
+        <div id="rfq-summary" class="coverage-note" hidden></div>
+        <div class="table-wrap"><table><thead><tr><th>تأمین‌کننده</th><th>قیمت واحد</th><th>ارز</th><th>حداقل سفارش</th><th>زمان تأمین</th><th>اعتبار</th><th>قابل مقایسه</th><th>شناسه پیشنهاد</th></tr></thead><tbody id="rfq-quote-rows"><tr><td colspan="8" class="empty">برای مشاهده پیشنهادها، شناسه RFQ را وارد کنید.</td></tr></tbody></table></div>
+        <div class="subheading">۴. انتخاب پیشنهاد و ساخت پیش‌نویس سفارش</div>
+        <form id="rfq-award-form" class="rfq-grid">
+          <label>شناسه RFQ<input id="award-rfq-id" required maxlength="64"></label>
+          <label>شناسه پیشنهاد انتخابی<input id="award-quote-id" required maxlength="64"></label>
+          <label>شناسه پیش‌نویس سفارش خرید<input id="award-order-id" required maxlength="64"></label>
+          <button class="button primary" type="submit">انتخاب پیشنهاد و ساخت پیش‌نویس PO</button>
+        </form>
+        <p class="tiny muted">پیشنهادها در این نسخه توسط کارشناس داخلی و بر اساس مستندات دریافتی ثبت می‌شوند؛ ارسال ایمیل/پرتال به تأمین‌کننده هنوز فعال نیست. قیمت‌ها فقط در ارز درخواست مقایسه می‌شوند و هزینه نهایی حمل، مالیات و سایر landed costها ممکن است جداگانه باشند. انتخاب پیشنهاد، سفارش را فقط به حالت Draft می‌برد؛ تأیید کاربر دوم الزامی است.</p>
+      </section>
       <section id="detail-panel" class="panel detail-panel" hidden>
         <div class="panel-heading"><div><div class="eyebrow">SUPPLIER PERFORMANCE PROFILE</div><h2 id="detail-title">جزئیات تأمین‌کننده</h2></div><button id="close-detail" class="button subtle">بستن</button></div>
         <p id="detail-license" class="muted"></p>
