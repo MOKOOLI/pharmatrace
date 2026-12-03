@@ -327,7 +327,7 @@ class SalesCore:
                     """SELECT id,quantity,remaining_quantity,unit_cost_minor,currency
                        FROM inventory_cost_layers
                        WHERE org_id=? AND warehouse_id=? AND batch_id=? AND remaining_quantity>0
-                       ORDER BY created_at,id""",
+                       ORDER BY created_at,rowid""",
                     (org_id, warehouse_id, batch_id),
                 ).fetchall()
                 cost_remaining = quantity
@@ -408,7 +408,7 @@ class SalesCore:
         fulfillment_rows = self.conn.execute(
             """SELECT sf.id,sfl.sales_order_line_id,sfl.batch_id,sfl.quantity,sf.fulfilled_at
                FROM sales_fulfillments sf JOIN sales_fulfillment_lines sfl ON sfl.fulfillment_id=sf.id
-               WHERE sf.sales_order_id=? AND sf.org_id=? ORDER BY sf.fulfilled_at,sfl.id""",
+               WHERE sf.sales_order_id=? AND sf.org_id=? ORDER BY sf.fulfilled_at,sfl.rowid""",
             (order_id, org_id),
         ).fetchall()
         return {
