@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS identity_users (
 CREATE TABLE IF NOT EXISTS organization_memberships (
     org_id TEXT NOT NULL REFERENCES organizations(id),
     user_id TEXT NOT NULL REFERENCES identity_users(id),
-    role TEXT NOT NULL CHECK (role IN ('manufacturer','distributor','pharmacy')),
+    role TEXT NOT NULL CHECK (role IN ('regulator','manufacturer','distributor','pharmacy')),
     is_admin INTEGER NOT NULL DEFAULT 0 CHECK (is_admin IN (0,1)),
     active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0,1)),
     created_at REAL NOT NULL,
@@ -125,6 +125,31 @@ class IdentityStore:
                 """INSERT INTO organization_memberships
                    (org_id,user_id,role,is_admin,created_at) VALUES(?,?,?,?,?)""",
                 (org_id, user_id, expected_role.value, 1, now),
+            )
+        return user_id
+
+    def provision_regulator_member(
+        self, org_id: str, username: str, password: str
+    ) -> str:
+        """Trusted operator path for a regulator scoped to one organization."""
+        username = self._username(username)
+        password_hash = hash_password(password)
+        now = time.time()
+        user_id = secrets.token_hex(16)
+        with self._transaction():
+            org = self.conn.execute(
+                "SELECT status FROM organizations WHERE id=?", (org_id,)
+            ).fetchone()
+            if not org or org[0] != "active":
+                raise AuthError("active organization required for regulator scope")
+            self.conn.execute(
+                "INSERT INTO identity_users(id,username,password_hash,created_at) VALUES(?,?,?,?)",
+                (user_id, username, password_hash, now),
+            )
+            self.conn.execute(
+                """INSERT INTO organization_memberships
+                   (org_id,user_id,role,is_admin,created_at) VALUES(?,?,?,0,?)""",
+                (org_id, user_id, Role.REGULATOR.value, now),
             )
         return user_id
 
