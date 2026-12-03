@@ -117,7 +117,7 @@ class ProcurementRFQIn(BaseModel):
     product_id: Str
     requested_quantity: int = Field(ge=1, le=1_000_000)
     currency: str = "EUR"
-    closing_date: constr(pattern=r"^\\d{4}-\\d{2}-\\d{2}$")
+    closing_date: constr(pattern=r"^\d{4}-\d{2}-\d{2}$")
     supplier_ids: list[Str] = Field(min_length=1, max_length=100)
 
 
@@ -126,7 +126,7 @@ class ProcurementRFQQuoteIn(BaseModel):
     currency: str = "EUR"
     minimum_order_quantity: int = Field(ge=1, le=1_000_000)
     lead_time_days: int = Field(ge=1, le=730)
-    valid_until: constr(pattern=r"^\\d{4}-\\d{2}-\\d{2}$")
+    valid_until: constr(pattern=r"^\d{4}-\d{2}-\d{2}$")
     notes: constr(max_length=1000) = ""
 
 
