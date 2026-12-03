@@ -9,7 +9,7 @@ import sqlite3
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import date, datetime
+from datetime import date, timedelta
 
 from .business import BusinessCore, BusinessError, _identifier
 from .security import require
@@ -222,7 +222,7 @@ class FinanceCore:
             ).fetchall()
             total = sum(quantity * price for _, quantity, price in lines)
             issued_at = time.time()
-            due_date = (date.today()).fromordinal(date.today().toordinal() + terms_days).isoformat()
+            due_date = (date.today() + timedelta(days=terms_days)).isoformat()
             self.conn.execute(
                 """INSERT INTO ar_invoices
                    (id,org_id,invoice_number,sales_order_id,customer_id,currency,
