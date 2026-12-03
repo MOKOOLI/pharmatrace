@@ -308,6 +308,20 @@ def receive_purchase_order_line(order_id: str, line_id: str, body: GoodsReceiptI
     return {"receipt_id": receipt_id}
 
 
+@app.get("/business/procurement/stock-risk")
+def procurement_stock_risk(
+    window_days: int = 90,
+    lead_time_days: int = 30,
+    safety_stock_days: int = 14,
+    c: dict = Depends(claims),
+):
+    """Procurement-scoped inventory risk using released, unexpired saleable stock."""
+    return finance.replenishment_report(
+        c, c["org"], window_days, lead_time_days, safety_stock_days,
+        permission="procurement:read",
+    )
+
+
 @app.get("/business/procurement/supplier-intelligence")
 def supplier_intelligence(c: dict = Depends(claims)):
     """Tenant-scoped supplier scorecards based on recorded procurement evidence."""
