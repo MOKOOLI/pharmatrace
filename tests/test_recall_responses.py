@@ -151,8 +151,15 @@ class TestRecallCustomerResponses(unittest.TestCase):
             [{"product_id": "PROD-R", "quantity": 2, "unit_price_minor": 250}],
         )
         self.sales.approve_sales_order(self.approver, "DIST-RECALL", "SO-OTHER")
+        # Model a second downstream shipment that occurred before the recall hold.
+        self.trace.conn.execute(
+            "UPDATE batches SET status='released' WHERE id='BATCH-R' AND org_id='DIST-RECALL'"
+        )
         self.sales.fulfill_sales_order(
             self.actor, "DIST-RECALL", "SO-OTHER", "WH-R", "fulfil-other"
+        )
+        self.trace.conn.execute(
+            "UPDATE batches SET status='recalled' WHERE id='BATCH-R' AND org_id='DIST-RECALL'"
         )
         created = self.quality.create_recall_portal_link(
             self.actor, "DIST-RECALL", "REC-R", "CUST-R", "BATCH-R", 3600
