@@ -1,7 +1,7 @@
 import unittest
 from datetime import date, timedelta
 
-from pharmatrace.core.business import BusinessCore
+from pharmatrace.core.business import BusinessCore, BusinessError
 from pharmatrace.core.finance import FinanceCore
 from pharmatrace.core.sales import SalesCore
 from pharmatrace.core.security import AuthError, Role
@@ -91,7 +91,7 @@ class TestCommercialAnalytics(unittest.TestCase):
             "Inbound refrigerated transport", "landed-cost-001",
         )
         self.assertEqual(duplicate, self.landed_cost_id)
-        with self.assertRaises(Exception):
+        with self.assertRaises(BusinessError):
             self.finance.record_landed_cost(
                 self.actor, "DIST-AN",
                 self.trace.conn.execute(
@@ -100,6 +100,16 @@ class TestCommercialAnalytics(unittest.TestCase):
                 "customs", 25, "USD", "CUSTOMS-001",
                 "Import customs charge", "landed-cost-wrong-currency",
             )
+
+    def test_receipt_landed_cost_statement_is_auditable(self):
+        receipt = self.trace.conn.execute(
+            "SELECT id FROM goods_receipts WHERE idempotency_key='receipt-cost-1'"
+        ).fetchone()[0]
+        report = self.finance.landed_costs_for_receipt(self.actor, "DIST-AN", receipt)
+        self.assertEqual(report["landed_cost_total_minor"], 50)
+        self.assertEqual(report["landed_unit_cost_minor_rounded"], 110)
+        self.assertEqual(report["unallocated_rounding_remainder_minor"], 0)
+        self.assertEqual(report["adjustments"][0]["reference"], "FREIGHT-INV-001")
 
     def test_landed_cost_cannot_revalue_a_partially_consumed_layer(self):
         receipt = self.trace.conn.execute(
