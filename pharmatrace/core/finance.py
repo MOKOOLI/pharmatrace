@@ -14,7 +14,6 @@ from datetime import date, timedelta
 from .business import BusinessCore, BusinessError, _identifier
 from .security import require
 
-
 FINANCE_SCHEMA = """
 CREATE TABLE IF NOT EXISTS customer_credit_terms (
     org_id TEXT NOT NULL,
