@@ -204,8 +204,7 @@ class QualityCore:
             ).fetchone()[0]
             previously_returned = self.conn.execute(
                 """SELECT COALESCE(SUM(quantity),0) FROM customer_returns
-                   WHERE sales_order_line_id=? AND batch_id=? AND org_id=?
-                     AND status IN ('pending_inspection','quarantined')""",
+                   WHERE sales_order_line_id=? AND batch_id=? AND org_id=?""",
                 (sales_order_line_id, batch_id, org_id),
             ).fetchone()[0]
             if quantity > shipped - previously_returned:
