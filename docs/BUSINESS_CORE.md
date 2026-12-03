@@ -6,7 +6,7 @@ This increment introduces the first commercial operating domain for PharmaTrace:
 organizations, sites, warehouses, product catalog entries, batches, inventory
 balances, inventory movements, FEFO dispatch and expiry-risk reporting.
 
-It is a domain foundation, not yet a production-ready customer-facing workflow.
+It is a domain foundation with initial supplier and procurement workflows, not yet a production-ready customer-facing platform.
 The identity layer now provides persisted users, invitation-based onboarding and
 live membership validation. Inventory business methods remain internal until their
 versioned API contracts and authorization rules are separately reviewed.
@@ -47,7 +47,7 @@ role or organization. See `docs/IDENTITY_SECURITY.md`.
 | Create and change batch status | `create_batch`, `set_batch_status` |
 | Receive / dispatch / adjust stock | `receive_stock`, `dispatch_stock`, `adjust_stock` |
 | FEFO dispatch across batches | `dispatch_fefo` |
-| Inventory and expiry reports | `inventory`, `expiry_report` |
+| Inventory and expiry reports | `inventory`, `expiry_report` |\n| Supplier qualification and purchasing | `register_supplier`, `qualify_supplier`, `create_purchase_order`, `approve_purchase_order` |\n| Goods receipt into quarantine | `receive_purchase_order_line` |
 
 ## Important limitations before production
 
