@@ -1,0 +1,425 @@
+"""Tenant-scoped pharmaceutical business operations.
+
+This module is deliberately separate from the legacy traceability service while the
+commercial data model is introduced. All quantities are integer saleable units.
+Every write is atomic, tenant-scoped, idempotent when a key is supplied, and
+recorded in the existing tamper-evident ledger.
+"""
+from __future__ import annotations
+
+import re
+import sqlite3
+import time
+from contextlib import contextmanager
+from datetime import date
+from typing import Iterator
+
+from .security import AuthError, require
+
+BUSINESS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS organizations (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('manufacturer','distributor','pharmacy','hospital','logistics','importer','other')),
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','suspended')),
+    created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sites (
+    id TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL REFERENCES organizations(id),
+    code TEXT NOT NULL,
+    name TEXT NOT NULL,
+    site_type TEXT NOT NULL DEFAULT 'facility',
+    active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0,1)),
+    UNIQUE(org_id, code),
+    UNIQUE(id, org_id)
+);
+CREATE TABLE IF NOT EXISTS warehouses (
+    id TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL REFERENCES organizations(id),
+    site_id TEXT NOT NULL,
+    code TEXT NOT NULL,
+    name TEXT NOT NULL,
+    active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0,1)),
+    UNIQUE(org_id, code),
+    UNIQUE(id, org_id),
+    FOREIGN KEY(site_id, org_id) REFERENCES sites(id, org_id)
+);
+CREATE TABLE IF NOT EXISTS business_products (
+    id TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL REFERENCES organizations(id),
+    gtin TEXT NOT NULL,
+    name TEXT NOT NULL,
+    strength TEXT,
+    dosage_form TEXT,
+    manufacturer_name TEXT,
+    active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0,1)),
+    created_at REAL NOT NULL,
+    UNIQUE(org_id, gtin),
+    UNIQUE(id, org_id)
+);
+CREATE TABLE IF NOT EXISTS batches (
+    id TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL REFERENCES organizations(id),
+    product_id TEXT NOT NULL,
+    lot TEXT NOT NULL,
+    expiry TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'released' CHECK (status IN ('quarantine','released','recalled','blocked','expired')),
+    created_at REAL NOT NULL,
+    UNIQUE(org_id, product_id, lot),
+    UNIQUE(id, org_id),
+    FOREIGN KEY(product_id, org_id) REFERENCES business_products(id, org_id)
+);
+CREATE TABLE IF NOT EXISTS inventory_balances (
+    org_id TEXT NOT NULL,
+    warehouse_id TEXT NOT NULL,
+    batch_id TEXT NOT NULL,
+    on_hand INTEGER NOT NULL DEFAULT 0 CHECK (on_hand >= 0),
+    reserved INTEGER NOT NULL DEFAULT 0 CHECK (reserved >= 0 AND reserved <= on_hand),
+    updated_at REAL NOT NULL,
+    PRIMARY KEY(org_id, warehouse_id, batch_id),
+    FOREIGN KEY(warehouse_id, org_id) REFERENCES warehouses(id, org_id),
+    FOREIGN KEY(batch_id, org_id) REFERENCES batches(id, org_id)
+);
+CREATE TABLE IF NOT EXISTS inventory_movements (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    org_id TEXT NOT NULL REFERENCES organizations(id),
+    warehouse_id TEXT NOT NULL,
+    batch_id TEXT NOT NULL,
+    movement_type TEXT NOT NULL CHECK (movement_type IN ('receipt','dispatch','adjustment_in','adjustment_out')),
+    quantity INTEGER NOT NULL CHECK (quantity > 0),
+    reference TEXT NOT NULL,
+    actor_id TEXT NOT NULL,
+    idempotency_key TEXT NOT NULL,
+    occurred_at REAL NOT NULL,
+    UNIQUE(org_id, idempotency_key),
+    FOREIGN KEY(warehouse_id, org_id) REFERENCES warehouses(id, org_id),
+    FOREIGN KEY(batch_id, org_id) REFERENCES batches(id, org_id)
+);
+CREATE INDEX IF NOT EXISTS idx_batches_expiry ON batches(org_id, expiry, status);
+CREATE INDEX IF NOT EXISTS idx_inventory_org_warehouse ON inventory_balances(org_id, warehouse_id);
+CREATE INDEX IF NOT EXISTS idx_movements_org_time ON inventory_movements(org_id, occurred_at);
+"""
+
+_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$")
+
+
+class BusinessError(Exception):
+    """A valid request that violates a business rule."""
+
+
+def _identifier(value: str, label: str) -> str:
+    if not isinstance(value, str) or not _ID.fullmatch(value):
+        raise BusinessError(f"invalid {label}")
+    return value
+
+
+def _positive_quantity(value: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0 or value > 1_000_000:
+        raise BusinessError("quantity must be an integer between 1 and 1000000")
+    return value
+
+
+def _expiry(value: str) -> str:
+    try:
+        parsed = date.fromisoformat(value)
+    except (TypeError, ValueError):
+        raise BusinessError("expiry must be a valid ISO date (YYYY-MM-DD)")
+    if parsed.isoformat() != value:
+        raise BusinessError("expiry must use YYYY-MM-DD format")
+    return value
+
+
+class BusinessCore:
+    def __init__(self, conn: sqlite3.Connection, ledger):
+        self.conn = conn
+        self.ledger = ledger
+        self.conn.executescript(BUSINESS_SCHEMA)
+
+    @contextmanager
+    def _transaction(self) -> Iterator[None]:
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+            self.conn.commit()
+        except Exception:
+            self.conn.rollback()
+            raise
+
+    def _tenant(self, claims: dict, org_id: str, permission: str) -> str:
+        require(claims, permission)
+        org_id = _identifier(org_id, "organization id")
+        if claims.get("org") != org_id:
+            raise AuthError("cross-organization access denied")
+        row = self.conn.execute("SELECT status FROM organizations WHERE id=?", (org_id,)).fetchone()
+        if not row:
+            raise BusinessError("unknown organization")
+        if row[0] != "active":
+            raise BusinessError("organization is suspended")
+        return org_id
+
+    def provision_organization(self, org_id: str, name: str, kind: str) -> None:
+        """Trusted provisioning hook; do not expose as a public self-service endpoint."""
+        org_id = _identifier(org_id, "organization id")
+        if kind not in {"manufacturer", "distributor", "pharmacy", "hospital", "logistics", "importer", "other"}:
+            raise BusinessError("unsupported organization type")
+        if not isinstance(name, str) or not name.strip() or len(name.strip()) > 160:
+            raise BusinessError("organization name is required (max 160 characters)")
+        with self._transaction():
+            self.conn.execute(
+                "INSERT INTO organizations(id,name,kind,created_at) VALUES(?,?,?,?)",
+                (org_id, name.strip(), kind, time.time()),
+            )
+
+    def create_site(self, claims: dict, org_id: str, site_id: str, code: str, name: str,
+                    site_type: str = "facility") -> None:
+        org_id = self._tenant(claims, org_id, "warehouse:manage")
+        site_id, code = _identifier(site_id, "site id"), _identifier(code, "site code")
+        if not isinstance(name, str) or not name.strip() or len(name.strip()) > 160:
+            raise BusinessError("site name is required (max 160 characters)")
+        if site_type not in {"facility", "warehouse", "pharmacy", "hospital", "factory", "office", "other"}:
+            raise BusinessError("unsupported site type")
+        with self._transaction():
+            self.conn.execute(
+                "INSERT INTO sites(id,org_id,code,name,site_type) VALUES(?,?,?,?,?)",
+                (site_id, org_id, code, name.strip(), site_type),
+            )
+            self.ledger.append(claims["sub"], "site.create", site_id, {"org": org_id, "code": code})
+
+    def create_warehouse(self, claims: dict, org_id: str, warehouse_id: str, site_id: str,
+                         code: str, name: str) -> None:
+        org_id = self._tenant(claims, org_id, "warehouse:manage")
+        warehouse_id, site_id = _identifier(warehouse_id, "warehouse id"), _identifier(site_id, "site id")
+        code = _identifier(code, "warehouse code")
+        if not isinstance(name, str) or not name.strip() or len(name.strip()) > 160:
+            raise BusinessError("warehouse name is required (max 160 characters)")
+        with self._transaction():
+            self.conn.execute(
+                "INSERT INTO warehouses(id,org_id,site_id,code,name) VALUES(?,?,?,?,?)",
+                (warehouse_id, org_id, site_id, code, name.strip()),
+            )
+            self.ledger.append(claims["sub"], "warehouse.create", warehouse_id,
+                               {"org": org_id, "site": site_id, "code": code})
+
+    def register_product(self, claims: dict, org_id: str, product_id: str, gtin: str,
+                         name: str, strength: str | None = None, dosage_form: str | None = None,
+                         manufacturer_name: str | None = None) -> None:
+        org_id = self._tenant(claims, org_id, "catalog:manage")
+        product_id = _identifier(product_id, "product id")
+        if not isinstance(gtin, str) or not re.fullmatch(r"\d{8}|\d{12}|\d{13}|\d{14}", gtin):
+            raise BusinessError("GTIN must contain 8, 12, 13 or 14 digits")
+        if not isinstance(name, str) or not name.strip() or len(name.strip()) > 200:
+            raise BusinessError("product name is required (max 200 characters)")
+        for label, value in (("strength", strength), ("dosage form", dosage_form),
+                             ("manufacturer name", manufacturer_name)):
+            if value is not None and (not isinstance(value, str) or len(value) > 120):
+                raise BusinessError(f"{label} must be at most 120 characters")
+        with self._transaction():
+            self.conn.execute(
+                """INSERT INTO business_products
+                   (id,org_id,gtin,name,strength,dosage_form,manufacturer_name,created_at)
+                   VALUES(?,?,?,?,?,?,?,?)""",
+                (product_id, org_id, gtin, name.strip(), strength, dosage_form, manufacturer_name, time.time()),
+            )
+            self.ledger.append(claims["sub"], "catalog.product.create", product_id,
+                               {"org": org_id, "gtin": gtin})
+
+    def create_batch(self, claims: dict, org_id: str, batch_id: str, product_id: str,
+                     lot: str, expiry: str, status: str = "quarantine") -> None:
+        org_id = self._tenant(claims, org_id, "batch:manage")
+        batch_id, product_id, lot = (_identifier(batch_id, "batch id"),
+                                     _identifier(product_id, "product id"),
+                                     _identifier(lot, "lot"))
+        expiry = _expiry(expiry)
+        if status not in {"quarantine", "released"}:
+            raise BusinessError("new batches may only start in quarantine or released status")
+        with self._transaction():
+            self.conn.execute(
+                "INSERT INTO batches(id,org_id,product_id,lot,expiry,status,created_at) VALUES(?,?,?,?,?,?,?)",
+                (batch_id, org_id, product_id, lot, expiry, status, time.time()),
+            )
+            self.ledger.append(claims["sub"], "batch.create", batch_id,
+                               {"org": org_id, "product": product_id, "lot": lot, "expiry": expiry, "status": status})
+
+    def set_batch_status(self, claims: dict, org_id: str, batch_id: str, status: str) -> None:
+        org_id = self._tenant(claims, org_id, "batch:manage")
+        batch_id = _identifier(batch_id, "batch id")
+        if status not in {"quarantine", "released", "recalled", "blocked", "expired"}:
+            raise BusinessError("invalid batch status")
+        with self._transaction():
+            cur = self.conn.execute("UPDATE batches SET status=? WHERE id=? AND org_id=?",
+                                    (status, batch_id, org_id))
+            if cur.rowcount != 1:
+                raise BusinessError("unknown batch")
+            self.ledger.append(claims["sub"], "batch.status", batch_id, {"org": org_id, "status": status})
+
+    def _post_movement(self, claims: dict, org_id: str, warehouse_id: str, batch_id: str,
+                       movement_type: str, quantity: int, reference: str, idempotency_key: str) -> int:
+        quantity = _positive_quantity(quantity)
+        warehouse_id, batch_id = _identifier(warehouse_id, "warehouse id"), _identifier(batch_id, "batch id")
+        idempotency_key = _identifier(idempotency_key, "idempotency key")
+        if not isinstance(reference, str) or not reference.strip() or len(reference) > 160:
+            raise BusinessError("reference is required (max 160 characters)")
+        existing = self.conn.execute(
+            "SELECT id FROM inventory_movements WHERE org_id=? AND idempotency_key=?",
+            (org_id, idempotency_key),
+        ).fetchone()
+        if existing:
+            return existing[0]
+        batch = self.conn.execute("SELECT expiry,status FROM batches WHERE id=? AND org_id=?",
+                                  (batch_id, org_id)).fetchone()
+        if not batch:
+            raise BusinessError("unknown batch")
+        if movement_type in {"receipt", "adjustment_in"} and batch[1] != "released":
+            raise BusinessError("stock can only be received into a released batch")
+        if movement_type == "dispatch":
+            if batch[1] != "released":
+                raise BusinessError("only released batches can be dispatched")
+            if batch[0] < date.today().isoformat():
+                raise BusinessError("expired stock cannot be dispatched")
+        balance = self.conn.execute(
+            "SELECT on_hand,reserved FROM inventory_balances WHERE org_id=? AND warehouse_id=? AND batch_id=?",
+            (org_id, warehouse_id, batch_id),
+        ).fetchone()
+        on_hand, reserved = balance if balance else (0, 0)
+        delta = quantity if movement_type in {"receipt", "adjustment_in"} else -quantity
+        if on_hand + delta < reserved:
+            raise BusinessError("insufficient available stock")
+        if on_hand + delta < 0:
+            raise BusinessError("insufficient on-hand stock")
+        now = time.time()
+        self.conn.execute(
+            """INSERT INTO inventory_movements
+               (org_id,warehouse_id,batch_id,movement_type,quantity,reference,actor_id,idempotency_key,occurred_at)
+               VALUES(?,?,?,?,?,?,?,?,?)""",
+            (org_id, warehouse_id, batch_id, movement_type, quantity, reference.strip(),
+             claims["sub"], idempotency_key, now),
+        )
+        self.conn.execute(
+            """INSERT INTO inventory_balances(org_id,warehouse_id,batch_id,on_hand,reserved,updated_at)
+               VALUES(?,?,?,?,?,?)
+               ON CONFLICT(org_id,warehouse_id,batch_id) DO UPDATE SET
+                 on_hand=excluded.on_hand, updated_at=excluded.updated_at""",
+            (org_id, warehouse_id, batch_id, on_hand + delta, reserved, now),
+        )
+        cur = self.conn.execute("SELECT last_insert_rowid()").fetchone()
+        movement_id = cur[0]
+        self.ledger.append(claims["sub"], f"inventory.{movement_type}", str(movement_id),
+                           {"org": org_id, "warehouse": warehouse_id, "batch": batch_id,
+                            "quantity": quantity, "reference": reference.strip(), "idempotency_key": idempotency_key})
+        return movement_id
+
+    def receive_stock(self, claims: dict, org_id: str, warehouse_id: str, batch_id: str,
+                      quantity: int, reference: str, idempotency_key: str) -> int:
+        org_id = self._tenant(claims, org_id, "inventory:receive")
+        with self._transaction():
+            return self._post_movement(claims, org_id, warehouse_id, batch_id,
+                                       "receipt", quantity, reference, idempotency_key)
+
+    def dispatch_stock(self, claims: dict, org_id: str, warehouse_id: str, batch_id: str,
+                       quantity: int, reference: str, idempotency_key: str) -> int:
+        org_id = self._tenant(claims, org_id, "inventory:dispatch")
+        with self._transaction():
+            return self._post_movement(claims, org_id, warehouse_id, batch_id,
+                                       "dispatch", quantity, reference, idempotency_key)
+
+    def adjust_stock(self, claims: dict, org_id: str, warehouse_id: str, batch_id: str,
+                     quantity: int, direction: str, reference: str, idempotency_key: str) -> int:
+        org_id = self._tenant(claims, org_id, "inventory:adjust")
+        if direction not in {"in", "out"}:
+            raise BusinessError("direction must be 'in' or 'out'")
+        with self._transaction():
+            return self._post_movement(claims, org_id, warehouse_id, batch_id,
+                                       f"adjustment_{direction}", quantity, reference, idempotency_key)
+
+    def dispatch_fefo(self, claims: dict, org_id: str, warehouse_id: str, product_id: str,
+                      quantity: int, reference: str, idempotency_key: str) -> list[dict]:
+        """Dispatch across released batches in FEFO order as one atomic operation."""
+        org_id = self._tenant(claims, org_id, "inventory:dispatch")
+        quantity = _positive_quantity(quantity)
+        warehouse_id = _identifier(warehouse_id, "warehouse id")
+        product_id = _identifier(product_id, "product id")
+        key = _identifier(idempotency_key, "idempotency key")
+        with self._transaction():
+            already = self.conn.execute(
+                "SELECT id FROM inventory_movements WHERE org_id=? AND idempotency_key LIKE ?",
+                (org_id, key + ".%"),
+            ).fetchall()
+            if already:
+                rows = self.conn.execute(
+                    """SELECT id,batch_id,quantity FROM inventory_movements
+                       WHERE org_id=? AND idempotency_key LIKE ? ORDER BY id""", (org_id, key + ".%"),
+                ).fetchall()
+                return [{"movement_id": r[0], "batch_id": r[1], "quantity": r[2]} for r in rows]
+            rows = self.conn.execute(
+                """SELECT b.id,b.expiry,ib.on_hand,ib.reserved
+                   FROM batches b JOIN inventory_balances ib ON ib.batch_id=b.id AND ib.org_id=b.org_id
+                   WHERE b.org_id=? AND b.product_id=? AND ib.warehouse_id=?
+                     AND b.status='released' AND b.expiry>=?
+                   ORDER BY b.expiry ASC,b.id ASC""",
+                (org_id, product_id, warehouse_id, date.today().isoformat()),
+            ).fetchall()
+            remaining = quantity
+            plan = []
+            for batch_id, expiry, on_hand, reserved in rows:
+                available = on_hand - reserved
+                take = min(available, remaining)
+                if take > 0:
+                    plan.append((batch_id, take))
+                    remaining -= take
+                if remaining == 0:
+                    break
+            if remaining:
+                raise BusinessError("insufficient non-expired released stock for FEFO dispatch")
+            result = []
+            for index, (batch_id, take) in enumerate(plan, start=1):
+                movement_id = self._post_movement(
+                    claims, org_id, warehouse_id, batch_id, "dispatch", take,
+                    reference, f"{key}.{index}",
+                )
+                result.append({"movement_id": movement_id, "batch_id": batch_id, "quantity": take})
+            return result
+
+    def inventory(self, claims: dict, org_id: str, warehouse_id: str | None = None) -> list[dict]:
+        org_id = self._tenant(claims, org_id, "inventory:read")
+        if warehouse_id is not None:
+            warehouse_id = _identifier(warehouse_id, "warehouse id")
+            rows = self.conn.execute(
+                """SELECT ib.warehouse_id,ib.batch_id,p.id,p.gtin,p.name,b.lot,b.expiry,b.status,
+                          ib.on_hand,ib.reserved,(ib.on_hand-ib.reserved) AS available
+                   FROM inventory_balances ib
+                   JOIN batches b ON b.id=ib.batch_id AND b.org_id=ib.org_id
+                   JOIN business_products p ON p.id=b.product_id AND p.org_id=b.org_id
+                   WHERE ib.org_id=? AND ib.warehouse_id=? ORDER BY b.expiry,b.id""",
+                (org_id, warehouse_id),
+            ).fetchall()
+        else:
+            rows = self.conn.execute(
+                """SELECT ib.warehouse_id,ib.batch_id,p.id,p.gtin,p.name,b.lot,b.expiry,b.status,
+                          ib.on_hand,ib.reserved,(ib.on_hand-ib.reserved) AS available
+                   FROM inventory_balances ib
+                   JOIN batches b ON b.id=ib.batch_id AND b.org_id=ib.org_id
+                   JOIN business_products p ON p.id=b.product_id AND p.org_id=b.org_id
+                   WHERE ib.org_id=? ORDER BY b.expiry,b.id""", (org_id,),
+            ).fetchall()
+        keys = ("warehouse_id","batch_id","product_id","gtin","product_name","lot","expiry",
+                "batch_status","on_hand","reserved","available")
+        return [dict(zip(keys, row)) for row in rows]
+
+    def expiry_report(self, claims: dict, org_id: str, within_days: int = 90) -> list[dict]:
+        org_id = self._tenant(claims, org_id, "inventory:read")
+        if isinstance(within_days, bool) or not isinstance(within_days, int) or not 1 <= within_days <= 730:
+            raise BusinessError("within_days must be between 1 and 730")
+        today = date.today()
+        cutoff = date.fromordinal(today.toordinal() + within_days).isoformat()
+        rows = self.conn.execute(
+            """SELECT ib.warehouse_id,ib.batch_id,p.name,b.lot,b.expiry,ib.on_hand,ib.reserved
+               FROM inventory_balances ib
+               JOIN batches b ON b.id=ib.batch_id AND b.org_id=ib.org_id
+               JOIN business_products p ON p.id=b.product_id AND p.org_id=b.org_id
+               WHERE ib.org_id=? AND ib.on_hand>0 AND b.expiry<=?
+               ORDER BY b.expiry,b.id""", (org_id, cutoff),
+        ).fetchall()
+        return [{"warehouse_id":r[0],"batch_id":r[1],"product_name":r[2],"lot":r[3],
+                 "expiry":r[4],"on_hand":r[5],"reserved":r[6],
+                 "expired":r[4] < today.isoformat()} for r in rows]
