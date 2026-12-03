@@ -14,7 +14,8 @@ from contextlib import contextmanager
 from datetime import date
 from typing import Iterator
 
-from .identifiers import is_valid_gtin\nfrom .security import AuthError, require
+from .identifiers import is_valid_gtin
+from .security import AuthError, require
 
 BUSINESS_SCHEMA = """
 CREATE TABLE IF NOT EXISTS organizations (
