@@ -89,6 +89,13 @@ CREATE TABLE IF NOT EXISTS sales_fulfillment_cost_allocations (
 );
 CREATE INDEX IF NOT EXISTS idx_cost_allocations_line
     ON sales_fulfillment_cost_allocations(org_id, fulfillment_line_id);
+CREATE TABLE IF NOT EXISTS sales_fulfillment_cost_amounts (
+    allocation_id TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL,
+    cost_total_minor INTEGER NOT NULL CHECK (cost_total_minor >= 0),
+    FOREIGN KEY(allocation_id) REFERENCES sales_fulfillment_cost_allocations(id),
+    FOREIGN KEY(org_id) REFERENCES organizations(id)
+);
 
 """
 
