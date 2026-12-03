@@ -233,6 +233,8 @@ class BusinessCore:
         expiry = _expiry(expiry)
         if status not in {"quarantine", "released"}:
             raise BusinessError("new batches may only start in quarantine or released status")
+        if status == "released":
+            require(claims, "batch:release")
         with self._transaction():
             self.conn.execute(
                 "INSERT INTO batches(id,org_id,product_id,lot,expiry,status,created_at) VALUES(?,?,?,?,?,?,?)",
@@ -246,12 +248,27 @@ class BusinessCore:
         batch_id = _identifier(batch_id, "batch id")
         if status not in {"quarantine", "released", "recalled", "blocked", "expired"}:
             raise BusinessError("invalid batch status")
+        if status == "released":
+            require(claims, "batch:release")
         with self._transaction():
-            cur = self.conn.execute("UPDATE batches SET status=? WHERE id=? AND org_id=?",
-                                    (status, batch_id, org_id))
-            if cur.rowcount != 1:
+            row = self.conn.execute("SELECT status FROM batches WHERE id=? AND org_id=?",
+                                    (batch_id, org_id)).fetchone()
+            if not row:
                 raise BusinessError("unknown batch")
-            self.ledger.append(claims["sub"], "batch.status", batch_id, {"org": org_id, "status": status})
+            current = row[0]
+            allowed = {
+                "quarantine": {"released", "blocked"},
+                "released": {"quarantine", "recalled", "blocked", "expired"},
+                "recalled": {"blocked"},
+                "blocked": set(),
+                "expired": set(),
+            }
+            if status not in allowed[current]:
+                raise BusinessError(f"invalid batch status transition: {current} -> {status}")
+            self.conn.execute("UPDATE batches SET status=? WHERE id=? AND org_id=?",
+                              (status, batch_id, org_id))
+            self.ledger.append(claims["sub"], "batch.status", batch_id,
+                               {"org": org_id, "from": current, "to": status})
 
     def _post_movement(self, claims: dict, org_id: str, warehouse_id: str, batch_id: str,
                        movement_type: str, quantity: int, reference: str, idempotency_key: str) -> int:
