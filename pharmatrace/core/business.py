@@ -119,6 +119,7 @@ CREATE TABLE IF NOT EXISTS purchase_orders (
     approved_by TEXT,
     created_at REAL NOT NULL,
     approved_at REAL,
+    UNIQUE(id, org_id),
     FOREIGN KEY(supplier_id, org_id) REFERENCES suppliers(id, org_id)
 );
 CREATE TABLE IF NOT EXISTS purchase_order_lines (
