@@ -1,14 +1,11 @@
 """Returns, quarantine intake and batch-recall workflows for a single tenant."""
 from __future__ import annotations
 
-
-
+from collections.abc import Iterator
+from contextlib import contextmanager
 import secrets
 import sqlite3
 import time
-
-from collections.abc import Iterator
-from contextlib import contextmanager
 
 from .business import BusinessCore, BusinessError, _identifier, _positive_quantity
 from .security import require
