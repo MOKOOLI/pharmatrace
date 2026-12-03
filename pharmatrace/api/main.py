@@ -342,7 +342,7 @@ def quality_command_center(c: dict = Depends(claims)):
             if str(row[2]).lower() == "critical":
                 totals["critical_open"] += 1
         totals["affected_customer_batches"] += coverage["affected_customer_batches"]
-        totals["pending_customer_batches"] += coverage["pending_customer_batches"].__len__()
+        totals["pending_customer_batches"] += len(coverage["pending_customer_batches"])
         for response in report["customer_responses"]:
             totals["reported_quarantined_units"] += response["quantity_quarantined"]
             totals["reported_return_initiated_units"] += response["quantity_return_initiated"]
