@@ -475,6 +475,48 @@ class FinanceCore:
             )
             return adjustment_id
 
+    def landed_costs_for_receipt(self, claims: dict, org_id: str, receipt_id: str) -> dict:
+        org_id = self._tenant(claims, org_id, "finance:read")
+        receipt_id = _identifier(receipt_id, "goods receipt id")
+        receipt = self.conn.execute(
+            """SELECT gr.id,gr.purchase_order_id,gr.line_id,gr.batch_id,
+                      gr.warehouse_id,gr.quantity,l.currency,l.unit_cost_minor
+               FROM goods_receipts gr
+               JOIN inventory_cost_layers l
+                 ON l.goods_receipt_id=gr.id AND l.org_id=gr.org_id
+               WHERE gr.id=? AND gr.org_id=?""",
+            (receipt_id, org_id),
+        ).fetchone()
+        if not receipt:
+            raise BusinessError("goods receipt not found")
+        adjustments = self.conn.execute(
+            """SELECT id,category,amount_minor,currency,reference,description,
+                      recorded_by,recorded_at
+               FROM landed_cost_adjustments
+               WHERE org_id=? AND cost_layer_id=(
+                   SELECT id FROM inventory_cost_layers
+                   WHERE org_id=? AND goods_receipt_id=?
+               ) ORDER BY recorded_at,id""",
+            (org_id, org_id, receipt_id),
+        ).fetchall()
+        total = sum(row[2] for row in adjustments)
+        return {
+            "receipt_id": receipt[0], "purchase_order_id": receipt[1],
+            "purchase_order_line_id": receipt[2], "batch_id": receipt[3],
+            "warehouse_id": receipt[4], "received_quantity": receipt[5],
+            "purchase_currency": receipt[6], "purchase_unit_cost_minor": receipt[7],
+            "landed_cost_total_minor": total,
+            "landed_unit_cost_minor_rounded": receipt[7] + (total // receipt[5]),
+            "unallocated_rounding_remainder_minor": total % receipt[5],
+            "adjustments": [
+                {"id": row[0], "category": row[1], "amount_minor": row[2],
+                 "currency": row[3], "reference": row[4], "description": row[5],
+                 "recorded_by": row[6], "recorded_at": row[7]}
+                for row in adjustments
+            ],
+            "scope_note": "Landed costs are recorded in the purchase currency and allocated proportionally across received units using integer minor-unit arithmetic.",
+        }
+
     def profitability_report(self, claims: dict, org_id: str) -> dict:
         """Gross contribution by product/customer; never mixes currencies."""
         org_id = self._tenant(claims, org_id, "finance:read")
