@@ -175,6 +175,15 @@ class PaymentIn(BaseModel):
     idempotency_key: Str
 
 
+class LandedCostIn(BaseModel):
+    category: str
+    amount_minor: int = Field(gt=0, le=1000000000000000)
+    currency: str
+    reference: constr(min_length=1, max_length=120)
+    description: constr(min_length=1, max_length=500)
+    idempotency_key: Str
+
+
 class DrugIn(BaseModel):
     gtin: constr(pattern=r"^\d{8}$|^\d{12,14}$")
     name: Str
@@ -320,6 +329,15 @@ def get_customer_statement(customer_id: str, c: dict = Depends(claims)):
 @app.get("/business/finance/aging")
 def get_receivables_aging(as_of: str | None = None, c: dict = Depends(claims)):
     return finance.aging_report(c, c["org"], as_of)
+
+
+@app.post("/business/finance/goods-receipts/{receipt_id}/landed-costs", status_code=201)
+def record_landed_cost(receipt_id: str, body: LandedCostIn, c: dict = Depends(claims)):
+    adjustment_id = finance.record_landed_cost(
+        c, c["org"], receipt_id, body.category, body.amount_minor,
+        body.currency, body.reference, body.description, body.idempotency_key,
+    )
+    return {"adjustment_id": adjustment_id}
 
 
 @app.get("/business/finance/profitability")
