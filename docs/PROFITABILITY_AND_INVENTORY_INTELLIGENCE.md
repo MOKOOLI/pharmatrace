@@ -8,6 +8,29 @@ This is distinct from FEFO inventory allocation: stock selection remains expiry-
 
 If stock entered the system without a procurement goods receipt, the dispatch is allowed operationally but its cost allocation is marked uncosted. Reports expose that gap instead of inventing a purchase price. Reusing the same batch across multiple purchase receipts is supported, including different receipt costs.
 
+## Landed-cost recording
+
+The finance workflow can attach additional acquisition costs to an exact goods receipt:
+- freight;
+- insurance;
+- customs;
+- cold-chain;
+- handling;
+- other documented inbound costs.
+
+Use `POST /business/finance/goods-receipts/{receipt_id}/landed-costs` with a positive integer amount in minor currency units, the receipt purchase currency, source reference, description, category and idempotency key. Read the audit statement with `GET /business/finance/goods-receipts/{receipt_id}/landed-costs`.
+
+Controls:
+- The adjustment is organization-scoped and requires finance management permission.
+- The adjustment currency must exactly match the receipt purchase currency; no implicit FX is applied.
+- The source reference and explanatory description are mandatory.
+- Idempotency is bound to the exact receipt and payload.
+- Costs can only be recorded while the entire receipt layer remains undispatched. This prevents silently rewriting historical COGS after units have left inventory.
+- Amounts are allocated across the receipt quantity using cumulative integer arithmetic. This preserves the exact total minor-unit amount even when it cannot be evenly divided per unit.
+- On fulfilment, the proportional landed-cost share follows the exact cost layer and is stored against the fulfilment allocation. Remaining inventory capital includes only the unconsumed share.
+
+This is a receipt-level allocation model: a goods receipt represents one batch and one warehouse. It does not yet allocate a single freight invoice across multiple receipts, products, shipments or purchase currencies. Such multi-receipt allocation requires an explicit documented basis (weight, volume, value or quantity) and a reviewable allocation batch.
+
 ## Profitability
 
 `GET /business/finance/profitability` reports:
