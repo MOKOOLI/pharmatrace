@@ -737,3 +737,155 @@ class BusinessCore:
         return [{"warehouse_id":r[0],"batch_id":r[1],"product_name":r[2],"lot":r[3],
                  "expiry":r[4],"on_hand":r[5],"reserved":r[6],
                  "expired":r[4] < today.isoformat()} for r in rows]
+
+
+    def supplier_intelligence(self, claims: dict, org_id: str) -> dict:
+        """Evidence-based supplier scorecards; never infer delivery lead times or quality failures."""
+        org_id = self._tenant(claims, org_id, "procurement:read")
+        rows = self.conn.execute(
+            """SELECT s.id,s.legal_name,s.license_ref,s.qualification_status,
+                      COUNT(DISTINCT po.id),
+                      COALESCE(SUM(CASE WHEN po.status NOT IN ('draft','cancelled')
+                                        THEN pol.ordered_quantity ELSE 0 END),0),
+                      COALESCE(SUM(CASE WHEN po.status NOT IN ('draft','cancelled')
+                                        THEN pol.received_quantity ELSE 0 END),0),
+                      SUM(CASE WHEN po.status='draft' THEN 1 ELSE 0 END),
+                      SUM(CASE WHEN po.status='approved' THEN 1 ELSE 0 END),
+                      SUM(CASE WHEN po.status='partially_received' THEN 1 ELSE 0 END),
+                      SUM(CASE WHEN po.status='received' THEN 1 ELSE 0 END),
+                      SUM(CASE WHEN po.status='cancelled' THEN 1 ELSE 0 END)
+               FROM suppliers s
+               LEFT JOIN purchase_orders po
+                 ON po.supplier_id=s.id AND po.org_id=s.org_id
+               LEFT JOIN purchase_order_lines pol
+                 ON pol.purchase_order_id=po.id AND pol.org_id=po.org_id
+               WHERE s.org_id=?
+               GROUP BY s.id,s.legal_name,s.license_ref,s.qualification_status
+               ORDER BY s.legal_name COLLATE NOCASE,s.id""",
+            (org_id,),
+        ).fetchall()
+
+        receipt_rows = self.conn.execute(
+            """SELECT po.supplier_id,b.status,COUNT(DISTINCT gr.id),COALESCE(SUM(gr.quantity),0)
+               FROM goods_receipts gr
+               JOIN purchase_orders po
+                 ON po.id=gr.purchase_order_id AND po.org_id=gr.org_id
+               JOIN batches b ON b.id=gr.batch_id AND b.org_id=gr.org_id
+               WHERE gr.org_id=?
+               GROUP BY po.supplier_id,b.status""",
+            (org_id,),
+        ).fetchall()
+        receipt_status = {}
+        for supplier_id, batch_status, receipt_count, quantity in receipt_rows:
+            item = receipt_status.setdefault(supplier_id, {})
+            item[batch_status] = {
+                "receipt_count": receipt_count,
+                "received_quantity": quantity,
+            }
+
+        price_rows = self.conn.execute(
+            """SELECT po.supplier_id,pol.product_id,p.name,po.currency,
+                      pol.ordered_quantity,pol.unit_price_minor
+               FROM purchase_order_lines pol
+               JOIN purchase_orders po
+                 ON po.id=pol.purchase_order_id AND po.org_id=pol.org_id
+               JOIN business_products p
+                 ON p.id=pol.product_id AND p.org_id=pol.org_id
+               WHERE po.org_id=? AND po.status IN ('approved','partially_received','received')
+               ORDER BY pol.product_id,po.currency,po.supplier_id""",
+            (org_id,),
+        ).fetchall()
+        product_groups = {}
+        for supplier_id, product_id, product_name, currency, quantity, unit_price in price_rows:
+            key = (product_id, currency)
+            group = product_groups.setdefault(key, {"product_name": product_name, "suppliers": {}})
+            supplier = group["suppliers"].setdefault(supplier_id, {"units": 0, "value": 0})
+            supplier["units"] += quantity
+            supplier["value"] += quantity * unit_price
+
+        comparisons = {}
+        for (product_id, currency), group in product_groups.items():
+            suppliers = group["suppliers"]
+            for supplier_id, own in suppliers.items():
+                peers = [item for peer_id, item in suppliers.items() if peer_id != supplier_id]
+                if not peers or own["units"] <= 0:
+                    continue
+                peer_units = sum(item["units"] for item in peers)
+                own_average = own["value"] / own["units"]
+                peer_average = sum(item["value"] for item in peers) / peer_units
+                delta = ((own_average - peer_average) * 100 / peer_average) if peer_average else None
+                comparisons.setdefault(supplier_id, []).append({
+                    "product_id": product_id,
+                    "product_name": group["product_name"],
+                    "currency": currency,
+                    "supplier_weighted_unit_price_minor": round(own_average, 2),
+                    "peer_weighted_unit_price_minor": round(peer_average, 2),
+                    "delta_vs_peers_percent": round(delta, 2) if delta is not None else None,
+                    "peer_supplier_count": len(peers),
+                    "basis": "quantity-weighted purchase-order unit prices; same product and currency",
+                })
+
+        suppliers_out = []
+        totals = {
+            "supplier_count": len(rows),
+            "approved_suppliers": 0,
+            "pending_suppliers": 0,
+            "suspended_or_rejected_suppliers": 0,
+            "ordered_units": 0,
+            "received_units": 0,
+        }
+        for row in rows:
+            (supplier_id, legal_name, license_ref, qualification, po_count,
+             ordered, received, draft_count, approved_count, partial_count,
+             received_count, cancelled_count) = row
+            if qualification == "approved":
+                totals["approved_suppliers"] += 1
+            elif qualification == "pending":
+                totals["pending_suppliers"] += 1
+            else:
+                totals["suspended_or_rejected_suppliers"] += 1
+            totals["ordered_units"] += ordered
+            totals["received_units"] += received
+            completion = round(received * 100 / ordered, 1) if ordered else None
+            suppliers_out.append({
+                "supplier_id": supplier_id,
+                "legal_name": legal_name,
+                "license_ref": license_ref,
+                "qualification_status": qualification,
+                "purchase_order_count": po_count,
+                "purchase_order_status_counts": {
+                    "draft": draft_count or 0,
+                    "approved": approved_count or 0,
+                    "partially_received": partial_count or 0,
+                    "received": received_count or 0,
+                    "cancelled": cancelled_count or 0,
+                },
+                "ordered_units": ordered,
+                "received_units": received,
+                "outstanding_units": max(ordered - received, 0),
+                "unit_receipt_completion_percent": completion,
+                "receipt_batch_status_snapshot": receipt_status.get(supplier_id, {}),
+                "same_product_currency_price_comparisons": comparisons.get(supplier_id, []),
+                "evidence_coverage": {
+                    "purchase_order_history": po_count > 0,
+                    "goods_receipt_history": bool(receipt_status.get(supplier_id)),
+                    "peer_price_benchmark": bool(comparisons.get(supplier_id)),
+                    "delivery_timeliness": "not_available_no_promised_or_due_date_field",
+                    "supplier_quality_rejection_rate": "not_available_no_receipt_level_disposition_history",
+                },
+            })
+        return {
+            "totals": totals,
+            "suppliers": suppliers_out,
+            "methodology": {
+                "completion": "received units divided by ordered units for non-draft, non-cancelled purchase orders",
+                "price_comparison": "quantity-weighted purchase-order unit prices, compared only for the same product and currency",
+                "batch_status": "current batch status snapshot for batches linked to supplier receipts; not a receipt-level supplier quality verdict",
+                "not_scored": [
+                    "delivery timeliness is not scored because promised/due dates are not captured",
+                    "supplier rejection rate is not scored because receipt-level quality disposition history is not captured",
+                    "no opaque composite supplier risk score is generated",
+                ],
+            },
+            "scope": "organization",
+        }
