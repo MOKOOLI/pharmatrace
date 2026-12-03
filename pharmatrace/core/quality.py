@@ -393,6 +393,8 @@ class QualityCore:
         quantity_reported_destroyed: int = 0, evidence_reference: str | None = None,
         notes: str = "", idempotency_key: str = "",
     ) -> dict:
+        if response_status == "unable_to_contact":
+            raise BusinessError("unable_to_contact is an outreach status reserved for the recall owner")
         link = self._resolve_recall_portal_link(token)
         org = self.conn.execute(
             "SELECT kind,status FROM organizations WHERE id=?", (link["org_id"],)
