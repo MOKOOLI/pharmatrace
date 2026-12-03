@@ -327,6 +327,11 @@ def supplier_intelligence(c: dict = Depends(claims)):
     """Tenant-scoped supplier scorecards based on recorded procurement evidence."""
     return business.supplier_intelligence(c, c["org"])
 
+@app.get("/business/procurement/supplier-concentration")
+def supplier_concentration(window_days: int = 365, c: dict = Depends(claims)):
+    """Evidence-based product sourcing concentration and qualified alternatives."""
+    return business.supplier_concentration_risk(c, c["org"], window_days=window_days)
+
 
 @app.post("/business/customers", status_code=201)
 def register_customer(body: CustomerIn, c: dict = Depends(claims)):
