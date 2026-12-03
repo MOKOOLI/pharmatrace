@@ -110,7 +110,7 @@ class PurchaseOrderIn(BaseModel):
     supplier_id: Str
     lines: list[PurchaseOrderLineIn] = Field(min_length=1, max_length=200)
     currency: str = 'EUR'
-    expected_delivery_date: constr(pattern=r"^\\d{4}-\\d{2}-\\d{2}$") | None = None
+    expected_delivery_date: constr(pattern=r"^\d{4}-\d{2}-\d{2}$") | None = None
 
 class GoodsReceiptIn(BaseModel):
     warehouse_id: Str
