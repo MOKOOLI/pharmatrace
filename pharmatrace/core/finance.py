@@ -173,7 +173,11 @@ class FinanceCore:
                FROM sales_orders so JOIN sales_order_lines sol
                  ON sol.sales_order_id=so.id AND sol.org_id=so.org_id
                WHERE so.customer_id=? AND so.org_id=? AND so.currency=?
-                 AND so.status IN ('draft','approved','partially_fulfilled')""",
+                 AND so.status IN ('draft','approved','partially_fulfilled','fulfilled')
+                 AND NOT EXISTS (
+                   SELECT 1 FROM ar_invoices i
+                   WHERE i.org_id=so.org_id AND i.sales_order_id=so.id
+                 )""",
             (customer_id, org_id, terms[2]),
         ).fetchone()[0]
         exposure = outstanding + open_orders
