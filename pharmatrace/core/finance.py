@@ -4,13 +4,12 @@ This is an operational AR subledger, not a statutory accounting or tax engine.
 """
 from __future__ import annotations
 
-import secrets
-import sqlite3
-import time
-
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import date, timedelta
+import secrets
+import sqlite3
+import time
 
 from .business import BusinessCore, BusinessError, _identifier
 from .security import require
