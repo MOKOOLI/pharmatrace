@@ -26,10 +26,10 @@ class Role(str, Enum):
 
 
 PERMISSIONS: dict[Role, set[str]] = {
-    Role.REGULATOR: {"drug:approve", "audit:read", "ledger:verify", "anomaly:read"},
-    Role.MANUFACTURER: {"drug:register", "unit:create", "unit:transfer"},
-    Role.DISTRIBUTOR: {"unit:transfer"},
-    Role.PHARMACY: {"unit:transfer", "unit:dispense"},
+    Role.REGULATOR: {"recall:manage", "recall:read", "drug:approve", "audit:read", "ledger:verify", "anomaly:read", "inventory:read", "batch:manage", "batch:release", "supplier:qualify"},
+    Role.MANUFACTURER: {"finance:manage", "finance:read", "invoice:issue", "payment:record", "recall:manage", "recall:read", "recall:respond", "returns:manage", "returns:review", "returns:read", "sales:manage", "sales:approve", "sales:fulfill", "sales:read", "drug:register", "unit:create", "unit:transfer", "warehouse:manage", "catalog:manage", "batch:manage", "inventory:read", "inventory:receive", "inventory:dispatch", "inventory:adjust", "org:members:manage", "supplier:manage", "procurement:read", "procurement:manage", "procurement:approve", "procurement:receive"},
+    Role.DISTRIBUTOR: {"finance:manage", "finance:read", "invoice:issue", "payment:record", "recall:manage", "recall:read", "recall:respond", "returns:manage", "returns:review", "returns:read", "sales:manage", "sales:approve", "sales:fulfill", "sales:read", "unit:transfer", "warehouse:manage", "catalog:manage", "batch:manage", "inventory:read", "inventory:receive", "inventory:dispatch", "inventory:adjust", "org:members:manage", "supplier:manage", "procurement:read", "procurement:manage", "procurement:approve", "procurement:receive"},
+    Role.PHARMACY: {"finance:manage", "finance:read", "invoice:issue", "payment:record", "returns:manage", "returns:read", "sales:manage", "sales:approve", "sales:fulfill", "sales:read", "unit:transfer", "unit:dispense", "warehouse:manage", "inventory:read", "inventory:receive", "inventory:dispatch", "inventory:adjust", "org:members:manage", "supplier:manage", "procurement:read", "procurement:manage", "procurement:approve", "procurement:receive"},
 }
 
 

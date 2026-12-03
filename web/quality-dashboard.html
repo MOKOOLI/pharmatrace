@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>PharmaTrace | Quality Command Center</title>
+  <link rel="stylesheet" href="/quality/dashboard.css">
+  <script src="/quality/dashboard.js" defer></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <a class="brand" href="/quality/dashboard" aria-label="PharmaTrace">
+        <span class="brand-mark">P</span><span>PHARMATRACE <small>QUALITY INTELLIGENCE</small></span>
+      </a>
+      <div class="top-actions"><a class="module-link" href="/procurement/dashboard">هوشمندی خرید ↗</a><span class="live-dot"></span><span id="connection-label">اتصال برقرار نشده</span><button id="refresh" class="button subtle" disabled>به‌روزرسانی</button><button id="logout" class="button subtle" hidden>خروج</button></div>
+    </header>
+    <section id="login-panel" class="login-panel">
+      <div class="eyebrow">SECURE ORGANIZATION ACCESS</div>
+      <h1>مرکز فرماندهی کیفیت</h1>
+      <p class="muted">برای مشاهده وضعیت فراخوان‌ها و پاسخ مشتریان، با حساب سازمانی خود وارد شوید.</p>
+      <form id="login-form" class="login-form">
+        <label>شناسه سازمان<input name="org_id" autocomplete="organization" required maxlength="128" placeholder="مثلاً DIST-001"></label>
+        <label>نام کاربری<input name="username" autocomplete="username" required maxlength="128"></label>
+        <label>رمز عبور<input name="password" type="password" autocomplete="current-password" required maxlength="256"></label>
+        <button class="button primary" type="submit">ورود امن</button>
+        <p id="login-error" class="error" role="alert"></p>
+      </form>
+      <p class="tiny muted">دسترسی بر اساس نقش و مجوزهای حساب شما کنترل می‌شود.</p>
+    </section>
+    <section id="dashboard" hidden>
+      <div class="page-heading">
+        <div><div class="eyebrow">QUALITY OPERATIONS / OVERVIEW</div><h1>مرکز فرماندهی کیفیت</h1><p class="muted">پایش فراخوان‌ها، پاسخ مشتریان و وضعیت تعیین تکلیف بچ‌ها</p></div>
+        <div class="updated">آخرین دریافت داده <strong id="updated-at">—</strong></div>
+      </div>
+      <div id="error-banner" class="error-banner" hidden role="alert"></div>
+      <div class="metrics" id="metrics">
+        <article class="metric"><span>فراخوان‌های فعال</span><strong id="open-recalls">—</strong><small>در سازمان فعلی</small></article>
+        <article class="metric danger"><span>فراخوان بحرانی فعال</span><strong id="critical-recalls">—</strong><small>نیازمند اولویت فوری</small></article>
+        <article class="metric"><span>مشتری / بچ متأثر</span><strong id="affected-pairs">—</strong><small>بر اساس سوابق ارسال</small></article>
+        <article class="metric warning"><span>پاسخ‌های معوق</span><strong id="pending-pairs">—</strong><small>مشتری / بچ بدون پاسخ ثبت‌شده</small></article>
+        <article class="metric"><span>پوشش پاسخ</span><strong id="coverage">—</strong><small>درصد پاسخ‌های ثبت‌شده</small></article>
+      </div>
+      <section class="panel">
+        <div class="panel-heading"><div><div class="eyebrow">RECALL REGISTER</div><h2>فهرست فراخوان‌ها</h2></div><div class="filters">
+          <input id="search" type="search" placeholder="جست‌وجو در شناسه یا دلیل">
+          <select id="status-filter" aria-label="فیلتر وضعیت"><option value="">همه وضعیت‌ها</option><option value="open">فعال</option><option value="closed">بسته</option></select>
+          <select id="severity-filter" aria-label="فیلتر شدت"><option value="">همه شدت‌ها</option><option value="critical">بحرانی</option><option value="high">زیاد</option><option value="medium">متوسط</option><option value="low">کم</option></select>
+        </div></div>
+        <div class="table-wrap"><table><thead><tr><th>شناسه / دلیل</th><th>شدت</th><th>وضعیت</th><th>بچ‌ها</th><th>مشتری / بچ متأثر</th><th>پاسخ معوق</th><th>پوشش پاسخ</th><th>گزارش</th></tr></thead><tbody id="recall-rows"><tr><td colspan="8" class="empty">برای بارگذاری داده‌ها وارد شوید.</td></tr></tbody></table></div>
+        <p class="tiny muted">نمایش حداکثر ۲۰۰ فراخوان اخیر. برای مشاهده جزئیات و دریافت گزارش، یک ردیف را انتخاب کنید.</p>
+      </section>
+      <section id="detail-panel" class="panel detail-panel" hidden>
+        <div class="panel-heading"><div><div class="eyebrow">RECALL DETAIL</div><h2 id="detail-title">جزئیات فراخوان</h2></div><button id="close-detail" class="button subtle">بستن</button></div>
+        <p id="detail-reason" class="muted"></p>
+        <div class="detail-grid" id="detail-metrics"></div>
+        <div class="table-wrap"><table><thead><tr><th>مشتری</th><th>بچ</th><th>لات</th><th>ارسال‌شده</th><th>وضعیت پاسخ</th><th>آخرین ثبت</th></tr></thead><tbody id="shipment-rows"></tbody></table></div>
+        <button id="download-csv" class="button primary">دریافت گزارش تطبیق CSV</button>
+      </section>
+      <footer class="disclaimer">مقادیر قرنطینه، مرجوعی و امحا، گزارش مشتری هستند و به‌تنهایی اثبات‌کننده جمع‌آوری فیزیکی، امحای تأییدشده یا بسته‌شدن قانونی فراخوان نیستند.</footer>
+    </section>
+    <footer class="global-footer">PHARMATRACE <span>•</span> SECURE PHARMACEUTICAL OPERATIONS</footer>
+  </main>
+</body>
+</html>
