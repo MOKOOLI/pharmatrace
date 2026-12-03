@@ -165,6 +165,24 @@ class TestCommercialAnalytics(unittest.TestCase):
         self.assertEqual(product["reorder_point_quantity"], 3)
         self.assertEqual(product["suggested_reorder_quantity"], 0)
 
+    def test_replenishment_excludes_recalled_stock_from_saleable_availability(self):
+        self.inventory.set_batch_status(
+            self.quality, "DIST-AN", "BATCH-AN", "recalled"
+        )
+        report = self.finance.replenishment_report(
+            self.actor, "DIST-AN", window_days=90,
+            lead_time_days=30, safety_stock_days=14,
+        )
+        product = report["products"][0]
+        self.assertEqual(product["physical_on_hand_stock"], 4)
+        self.assertEqual(product["saleable_on_hand_stock"], 0)
+        self.assertEqual(product["recalled_or_blocked_stock"], 4)
+        self.assertEqual(product["excluded_from_saleable_stock"], 4)
+        self.assertEqual(product["available_stock"], 0)
+        self.assertIn("recalled_or_blocked_stock_excluded", product["inventory_alerts"])
+        self.assertIn("saleable_stock_shortage", product["inventory_alerts"])
+        self.assertEqual(product["signal"], "reorder")
+
     def test_cross_tenant_analytics_are_denied(self):
         outsider = claims(Role.DISTRIBUTOR, "OTHER-AN", "outsider")
         with self.assertRaises(AuthError):
