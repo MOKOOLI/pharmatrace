@@ -148,3 +148,10 @@ MIT
 - The endpoint requires the read-only `procurement:read` permission. It does not expose another organization's supplier or procurement data.
 - No delivery-timeliness score is fabricated: purchase orders do not currently capture promised/due dates. No supplier rejection rate is fabricated: receipt-level quality disposition history is not yet available. Batch status is shown only as a current snapshot, not as a supplier quality verdict.
 - Price benchmarks compare quantity-weighted PO line prices only for the same product and currency. No FX conversion or opaque composite supplier score is inferred.
+
+
+### Procurement Intelligence Dashboard
+- `GET /procurement/dashboard` serves the authenticated Persian procurement dashboard; its local JavaScript and CSS assets are served under `/procurement/dashboard.js` and `/procurement/dashboard.css`.
+- The dashboard uses the existing organization login flow and keeps the bearer token in tab-scoped session storage. It calls `GET /business/procurement/supplier-intelligence` and provides supplier search, qualification filters, purchase-order status summaries, receipt/batch status snapshots and same-product/same-currency price comparisons.
+- Procurement dashboard routes use restrictive Content Security Policy and `Cache-Control: no-store`. The UI uses DOM text nodes for supplier-provided values.
+- Price amounts are displayed in the API's minor currency units; no conversion or FX assumptions are made. Delivery timeliness and supplier rejection rates remain explicitly unscored until the required source data is captured.
