@@ -351,13 +351,13 @@ class BusinessCore:
             if prior:
                 return prior[0]
             order = self.conn.execute(
-                "SELECT status,supplier_id FROM purchase_orders WHERE id=? AND org_id=?",
+                "SELECT status,supplier_id,currency FROM purchase_orders WHERE id=? AND org_id=?",
                 (order_id, org_id),
             ).fetchone()
             if not order or order[0] not in {"approved", "partially_received"}:
                 raise BusinessError("purchase order is not open for receiving")
             line = self.conn.execute(
-                """SELECT product_id,ordered_quantity,received_quantity
+                """SELECT product_id,ordered_quantity,received_quantity,unit_price_minor
                    FROM purchase_order_lines WHERE id=? AND purchase_order_id=? AND org_id=?""",
                 (line_id, order_id, org_id),
             ).fetchone()
@@ -396,6 +396,14 @@ class BusinessCore:
                    VALUES(?,?,?,?,?,?,?,?,?,?)""",
                 (receipt_id, org_id, order_id, line_id, batch_id, warehouse_id,
                  quantity, idempotency_key, claims["sub"], now),
+            )
+            self.conn.execute(
+                """INSERT INTO inventory_cost_layers
+                   (id,org_id,goods_receipt_id,warehouse_id,batch_id,quantity,
+                    remaining_quantity,unit_cost_minor,currency,created_at)
+                   VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                (secrets.token_hex(16), org_id, receipt_id, warehouse_id, batch_id,
+                 quantity, quantity, line[3], order[2], now),
             )
             received = line[2] + quantity
             self.conn.execute(
