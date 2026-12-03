@@ -62,10 +62,35 @@
     try {
       const response=await api("/business/procurement/supplier-intelligence");
       const data=await response.json(); state.suppliers=data.suppliers||[]; renderMetrics(data.totals||{}); renderRows();
+      await loadStockRisk();
       $("updated-at").textContent=new Date().toLocaleString("fa-IR"); $("connection-label").textContent="داده‌ها به‌روز";
       if(state.selected) renderDetail(state.selected,false);
     } catch(error) { showError(error.message); if(error.message.includes("دوباره وارد شوید")) logout(); }
     finally {$("refresh").disabled=false;}
+  }
+  async function loadStockRisk() {
+    const error=$("stock-risk-error");error.hidden=true;error.textContent="";
+    try {
+      const response=await api("/business/procurement/stock-risk?window_days=90&lead_time_days=30&safety_stock_days=14");
+      const data=await response.json();const products=data.products||[];
+      const reorder=products.filter(p=>p.reorder_recommended);
+      $("risk-reorder-count").textContent=number(reorder.length);
+      $("risk-excluded-units").textContent=number(products.reduce((sum,p)=>sum+Number(p.excluded_from_saleable_stock||0),0));
+      $("risk-expiring-units").textContent=number(products.reduce((sum,p)=>sum+Number(p.expiring_within_30_days_stock||0),0));
+      $("stock-risk-updated").textContent="مبنای محاسبه: "+(data.as_of||"—");
+      const body=$("stock-risk-rows");body.replaceChildren();
+      if(!products.length){const tr=el("tr");const td=el("td","empty","محصول فعالی برای تحلیل موجود نیست.");td.colSpan=7;tr.append(td);body.append(tr);return;}
+      products.forEach(p=>{
+        const tr=el("tr");const signal=p.signal==="reorder"?"نیازمند سفارش":p.signal==="insufficient_demand_history"?"سابقه تقاضا ناکافی":"موجودی پوشش دارد";
+        const status=el("span","pill "+(p.signal==="reorder"?"warning":"neutral"),signal);
+        [el("td","",p.product_name),el("td","",number(p.shipped_quantity)),el("td","coverage",number(p.available_stock)),el("td","",number(p.excluded_from_saleable_stock)),el("td","",number(p.expiring_within_30_days_stock)),el("td","",p.days_of_cover==null?"—":number(p.days_of_cover)),el("td","")].forEach(td=>tr.append(td));
+        tr.lastChild.append(status);body.append(tr);
+      });
+    } catch(error) {
+      error.textContent=error.message;error.hidden=false;
+      $("stock-risk-rows").replaceChildren();
+      const tr=el("tr");const td=el("td","empty","داده ریسک موجودی در دسترس نیست.");td.colSpan=7;tr.append(td);$("stock-risk-rows").append(tr);
+    }
   }
   function renderDetail(id,scroll=true) {
     const s=state.suppliers.find(x=>x.supplier_id===id); if(!s)return; state.selected=id;
