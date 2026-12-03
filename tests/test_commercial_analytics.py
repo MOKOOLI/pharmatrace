@@ -115,7 +115,7 @@ class TestCommercialAnalytics(unittest.TestCase):
         receipt = self.trace.conn.execute(
             "SELECT id FROM goods_receipts WHERE idempotency_key='receipt-cost-2'"
         ).fetchone()[0]
-        with self.assertRaises(Exception):
+        with self.assertRaises(BusinessError):
             self.finance.record_landed_cost(
                 self.actor, "DIST-AN", receipt, "insurance", 20, "EUR",
                 "INS-POST-SHIP", "Late cost after dispatch", "landed-cost-late",
