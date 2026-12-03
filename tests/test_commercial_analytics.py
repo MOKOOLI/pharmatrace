@@ -406,6 +406,73 @@ class TestCommercialAnalytics(unittest.TestCase):
         with self.assertRaises(AuthError):
             self.finance.procurement_decision_engine(self.quality, "DIST-AN")
 
+    def test_rfq_quote_comparison_and_award_creates_draft_po(self):
+        self.inventory.register_supplier(self.actor, "DIST-AN", "SUP-AN-2", "Second supplier")
+        self.inventory.qualify_supplier(self.quality, "DIST-AN", "SUP-AN-2", "approved")
+        closing = (date.today() + timedelta(days=10)).isoformat()
+        validity = (date.today() + timedelta(days=20)).isoformat()
+        self.inventory.create_rfq(
+            self.actor, "DIST-AN", "RFQ-AN-1", "PROD-AN", 8, "EUR",
+            closing, ["SUP-AN", "SUP-AN-2"],
+        )
+        quote_id = self.inventory.submit_rfq_quote(
+            self.actor, "DIST-AN", "RFQ-AN-1", "SUP-AN", 120, "EUR",
+            1, 14, validity, "Temperature-controlled delivery",
+        )
+        detail = self.inventory.rfq_detail(self.actor, "DIST-AN", "RFQ-AN-1")
+        self.assertEqual(detail["comparable_quote_count"], 1)
+        self.assertTrue(detail["quotes"][0]["meets_requested_quantity"])
+        order_id = self.inventory.award_rfq_quote(
+            self.actor, "DIST-AN", "RFQ-AN-1", quote_id, "PO-RFQ-AN-1",
+        )
+        order = self.inventory.purchase_order(self.actor, "DIST-AN", order_id)
+        self.assertEqual(order["status"], "draft")
+        self.assertEqual(order["lines"][0]["ordered_quantity"], 8)
+        self.assertEqual(order["lines"][0]["unit_price_minor"], 120)
+        self.assertEqual(order["expected_delivery_date"], (date.today() + timedelta(days=14)).isoformat())
+        self.assertEqual(self.inventory.rfq_detail(self.actor, "DIST-AN", "RFQ-AN-1")["status"], "awarded")
+        with self.assertRaises(BusinessError):
+            self.inventory.approve_purchase_order(self.actor, "DIST-AN", order_id)
+        self.inventory.approve_purchase_order(self.approver, "DIST-AN", order_id)
+        self.assertEqual(self.inventory.purchase_order(self.actor, "DIST-AN", order_id)["status"], "approved")
+
+    def test_rfq_rejects_uninvited_supplier_currency_mismatch_and_cross_tenant(self):
+        closing = (date.today() + timedelta(days=10)).isoformat()
+        validity = (date.today() + timedelta(days=20)).isoformat()
+        self.inventory.create_rfq(
+            self.actor, "DIST-AN", "RFQ-AN-2", "PROD-AN", 4, "EUR",
+            closing, ["SUP-AN"],
+        )
+        with self.assertRaises(BusinessError):
+            self.inventory.submit_rfq_quote(
+                self.actor, "DIST-AN", "RFQ-AN-2", "SUP-AN", 100, "USD", 1, 7, validity,
+            )
+        self.inventory.register_supplier(self.actor, "DIST-AN", "SUP-AN-3", "Uninvited supplier")
+        self.inventory.qualify_supplier(self.quality, "DIST-AN", "SUP-AN-3", "approved")
+        with self.assertRaises(BusinessError):
+            self.inventory.submit_rfq_quote(
+                self.actor, "DIST-AN", "RFQ-AN-2", "SUP-AN-3", 100, "EUR", 1, 7, validity,
+            )
+        outsider = claims(Role.DISTRIBUTOR, "OTHER-AN", "outsider")
+        with self.assertRaises(AuthError):
+            self.inventory.rfq_detail(outsider, "DIST-AN", "RFQ-AN-2")
+
+    def test_rfq_award_rejects_expired_or_ineligible_minimum_quantity_quote(self):
+        closing = (date.today() + timedelta(days=10)).isoformat()
+        validity = (date.today() + timedelta(days=20)).isoformat()
+        self.inventory.create_rfq(
+            self.actor, "DIST-AN", "RFQ-AN-3", "PROD-AN", 3, "EUR",
+            closing, ["SUP-AN"],
+        )
+        quote_id = self.inventory.submit_rfq_quote(
+            self.actor, "DIST-AN", "RFQ-AN-3", "SUP-AN", 90, "EUR",
+            5, 10, validity,
+        )
+        with self.assertRaises(BusinessError):
+            self.inventory.award_rfq_quote(
+                self.actor, "DIST-AN", "RFQ-AN-3", quote_id, "PO-RFQ-AN-3",
+            )
+
     def test_supplier_intelligence_is_tenant_scoped_and_read_permissioned(self):
         outsider = claims(Role.DISTRIBUTOR, "OTHER-AN", "outsider")
         with self.assertRaises(AuthError):
