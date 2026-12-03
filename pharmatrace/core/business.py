@@ -749,11 +749,11 @@ class BusinessCore:
                                         THEN pol.ordered_quantity ELSE 0 END),0),
                       COALESCE(SUM(CASE WHEN po.status NOT IN ('draft','cancelled')
                                         THEN pol.received_quantity ELSE 0 END),0),
-                      SUM(CASE WHEN po.status='draft' THEN 1 ELSE 0 END),
-                      SUM(CASE WHEN po.status='approved' THEN 1 ELSE 0 END),
-                      SUM(CASE WHEN po.status='partially_received' THEN 1 ELSE 0 END),
-                      SUM(CASE WHEN po.status='received' THEN 1 ELSE 0 END),
-                      SUM(CASE WHEN po.status='cancelled' THEN 1 ELSE 0 END)
+                      COUNT(DISTINCT CASE WHEN po.status='draft' THEN po.id END),
+                      COUNT(DISTINCT CASE WHEN po.status='approved' THEN po.id END),
+                      COUNT(DISTINCT CASE WHEN po.status='partially_received' THEN po.id END),
+                      COUNT(DISTINCT CASE WHEN po.status='received' THEN po.id END),
+                      COUNT(DISTINCT CASE WHEN po.status='cancelled' THEN po.id END)
                FROM suppliers s
                LEFT JOIN purchase_orders po
                  ON po.supplier_id=s.id AND po.org_id=s.org_id
