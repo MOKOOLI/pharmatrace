@@ -48,6 +48,17 @@
         <div class="table-wrap"><table><thead><tr><th>تأمین‌کننده</th><th>وضعیت صلاحیت</th><th>سفارش‌ها</th><th>واحد سفارش</th><th>دریافت‌شده</th><th>باقی‌مانده</th><th>تکمیل دریافت</th><th>تحویل به‌موقع</th><th>مقایسه قیمت</th></tr></thead><tbody id="supplier-rows"><tr><td colspan="8" class="empty">برای بارگذاری داده‌ها وارد شوید.</td></tr></tbody></table></div>
         <p class="tiny muted">برای مشاهده جزئیات سفارش‌ها، وضعیت بچ‌های دریافتی و مقایسه قیمت‌ها، یک تأمین‌کننده را انتخاب کنید.</p>
       </section>
+      <section class="panel stock-risk-panel">
+        <div class="panel-heading"><div><div class="eyebrow">SALEABLE STOCK / EARLY WARNING</div><h2>ریسک موجودی و هشدار کمبود</h2><p class="muted">محاسبه بر اساس موجودی آزادشده و تاریخ انقضای واقعی بچ‌ها</p></div><span id="stock-risk-updated" class="tiny muted">—</span></div>
+        <div id="stock-risk-error" class="error-banner" hidden role="alert"></div>
+        <div class="metrics risk-metrics">
+          <article class="metric warning"><span>اقلام نیازمند سفارش</span><strong id="risk-reorder-count">—</strong><small>بر اساس نرخ فروش ثبت‌شده</small></article>
+          <article class="metric"><span>موجودی غیرقابل فروش</span><strong id="risk-excluded-units">—</strong><small>قرنطینه، فراخوان، مسدود یا منقضی</small></article>
+          <article class="metric warning"><span>در معرض انقضای ۳۰ روزه</span><strong id="risk-expiring-units">—</strong><small>بچ‌های آزادشده با تاریخ انقضای نزدیک</small></article>
+        </div>
+        <div class="table-wrap"><table><thead><tr><th>محصول</th><th>فروش ۹۰ روز</th><th>موجودی قابل فروش</th><th>غیرقابل فروش</th><th>انقضای ۳۰ روز</th><th>روزهای پوشش</th><th>وضعیت</th></tr></thead><tbody id="stock-risk-rows"><tr><td colspan="7" class="empty">در حال دریافت داده‌های موجودی…</td></tr></tbody></table></div>
+        <p class="tiny muted">این هشدار، ابزار تصمیم‌یار عملیاتی است؛ پیش‌بینی آماری نیست. موجودی قرنطینه، فراخوان‌شده، مسدود و منقضی در موجودی قابل فروش محاسبه نمی‌شود.</p>
+      </section>
       <section id="detail-panel" class="panel detail-panel" hidden>
         <div class="panel-heading"><div><div class="eyebrow">SUPPLIER PERFORMANCE PROFILE</div><h2 id="detail-title">جزئیات تأمین‌کننده</h2></div><button id="close-detail" class="button subtle">بستن</button></div>
         <p id="detail-license" class="muted"></p>
