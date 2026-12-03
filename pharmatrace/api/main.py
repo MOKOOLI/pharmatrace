@@ -322,6 +322,28 @@ def get_receivables_aging(as_of: str | None = None, c: dict = Depends(claims)):
     return finance.aging_report(c, c["org"], as_of)
 
 
+@app.get("/business/finance/profitability")
+def get_profitability_report(c: dict = Depends(claims)):
+    return finance.profitability_report(c, c["org"])
+
+
+@app.get("/business/finance/inventory-capital")
+def get_inventory_capital_report(c: dict = Depends(claims)):
+    return finance.inventory_capital_report(c, c["org"])
+
+
+@app.get("/business/finance/replenishment")
+def get_replenishment_report(
+    window_days: int = 90,
+    lead_time_days: int = 30,
+    safety_stock_days: int = 14,
+    c: dict = Depends(claims),
+):
+    return finance.replenishment_report(
+        c, c["org"], window_days, lead_time_days, safety_stock_days,
+    )
+
+
 @app.post("/drugs", status_code=201)
 def register_drug(body: DrugIn, c: dict = Depends(claims)):
     svc.register_drug(c, body.gtin, body.name)
