@@ -1,8 +1,6 @@
 """Commercial customer orders and outbound distribution workflows."""
 from __future__ import annotations
 
-
-
 import secrets
 import sqlite3
 import time
