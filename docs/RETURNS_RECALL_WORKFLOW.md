@@ -52,5 +52,20 @@ The recall report exposes the latest response per customer/batch pair, the respo
 
 The current workflow is entered by the recall-owning manufacturer/distributor. It does not provide an external customer portal, outbound email/SMS delivery, cross-tenant network recall exchange or authority notification. Those require separate partner identity, messaging and interoperability work.
 
+### Scoped customer recall portal
+
+A recall owner with recall:manage can create a short-lived access credential for exactly one recorded customer/batch pair:
+
+- POST /business/recalls/{recall_id}/portal-links creates a random credential valid for 5 minutes to 7 days (default 72 hours).
+- POST /portal/recalls/access accepts the credential in the request body and returns only the named recall, product, lot, expiry, customer label and that customer's recorded shipped quantity for the scoped batch.
+- POST /portal/recalls/respond lets the holder submit one of the existing recall response states. The response is recorded in the same append-only response history and audit ledger.
+- POST /business/recall-portal-links/{link_id}/revoke revokes a link. Issuing a replacement link for the same recall/customer/batch automatically revokes the previous active link.
+
+Only a SHA-256 hash of the bearer credential is stored. The credential is returned once at creation and must be treated like a password; do not put it in analytics, application logs, support tickets or public issue trackers. The link does not grant an organization login, list other customers, expose other batches, or permit access to invoices, orders or inventory.
+
+Portal submissions are attributed in the audit ledger to a portal-link identity, not to a verified natural person. They are customer-reported statements and are not proof of delivery, physical quarantine, destruction or independent verification.
+
+**Delivery boundary:** link creation currently returns delivery_status=not_sent. No email/SMS provider is configured or invoked by this API increment. An operator must securely deliver the credential using an approved channel; automated notification, bounce handling, recipient verification, rate limiting, and external customer identity proofing remain separate production requirements.
+
 ## Important limitations
 This increment does not yet include regulator/authority notification, customer acknowledgement, reverse logistics carrier tracking, destruction certificates, credit notes, refunds, returned-goods inspection checklists, or network-wide EPCIS event exchange. These are separate capabilities, not assumed by a recall report.
