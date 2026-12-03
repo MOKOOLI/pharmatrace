@@ -33,7 +33,15 @@ Supported organization kinds map to one operating role:
 - distributor, logistics, importer -> distributor
 - pharmacy, hospital -> pharmacy
 
-Regulator identities remain an out-of-band administrative process.
+Regulator identities remain an out-of-band administrative process and are scoped
+to an existing organization:
+
+```bash
+python scripts/provision_regulator.py --org-id DIST-001 --username reviewer@example.test
+```
+
+A regulator cannot be invited through the organization self-service invitation
+endpoint.
 
 ## Invitation and registration flow
 
