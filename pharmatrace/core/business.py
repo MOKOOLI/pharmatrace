@@ -11,10 +11,9 @@ import re
 import secrets
 import sqlite3
 import time
-from datetime import datetime, timezone
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import date
+from datetime import UTC, date, datetime
 
 from .identifiers import is_valid_gtin
 from .security import AuthError, require
@@ -858,7 +857,7 @@ class BusinessCore:
                GROUP BY po.id,po.supplier_id,po.expected_delivery_date,po.status""",
             (org_id,),
         ).fetchall()
-        as_of_date = datetime.now(timezone.utc).date().isoformat()
+        as_of_date = datetime.now(UTC).date().isoformat()
         delivery_metrics = {}
         for (_order_id, supplier_id, due_date, order_status, ordered_units,
              on_time_units, outstanding_units) in delivery_rows:
