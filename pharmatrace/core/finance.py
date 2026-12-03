@@ -99,13 +99,6 @@ CREATE TABLE IF NOT EXISTS landed_cost_adjustments (
 );
 CREATE INDEX IF NOT EXISTS idx_landed_cost_layer
     ON landed_cost_adjustments(org_id, cost_layer_id, recorded_at);
-CREATE TABLE IF NOT EXISTS sales_fulfillment_cost_amounts (
-    allocation_id TEXT PRIMARY KEY,
-    org_id TEXT NOT NULL,
-    cost_total_minor INTEGER NOT NULL CHECK (cost_total_minor >= 0),
-    FOREIGN KEY(allocation_id) REFERENCES sales_fulfillment_cost_allocations(id),
-    FOREIGN KEY(org_id) REFERENCES organizations(id)
-);
 """
 
 
