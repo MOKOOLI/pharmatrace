@@ -64,6 +64,7 @@
       const data=await response.json(); state.suppliers=data.suppliers||[]; renderMetrics(data.totals||{}); renderRows();
       await loadStockRisk();
       await loadSupplierConcentration();
+      await loadDecisionEngine();
       $("updated-at").textContent=new Date().toLocaleString("fa-IR"); $("connection-label").textContent="داده‌ها به‌روز";
       if(state.selected) renderDetail(state.selected,false);
     } catch(error) { showError(error.message); if(error.message.includes("دوباره وارد شوید")) logout(); }
@@ -91,6 +92,31 @@
       error.textContent=error.message;error.hidden=false;
       $("stock-risk-rows").replaceChildren();
       const tr=el("tr");const td=el("td","empty","داده ریسک موجودی در دسترس نیست.");td.colSpan=9;tr.append(td);$("stock-risk-rows").append(tr);
+    }
+  }
+  async function loadDecisionEngine() {
+    const error=$("decision-error");error.hidden=true;error.textContent="";
+    try {
+      const response=await api("/business/procurement/decision-engine?window_days=90&lead_time_days=30&safety_stock_days=14");
+      const data=await response.json();const decisions=data.decisions||[];
+      $("decision-count").textContent=number(data.decision_count||0);
+      $("decision-candidate-count").textContent=number(decisions.filter(d=>d.candidate_supplier).length);
+      $("decision-currency-blocked").textContent=number(decisions.filter(d=>d.currency_comparison_status==="multiple_currencies_not_comparable").length);
+      $("decision-updated").textContent="مبنای محاسبه: "+(data.as_of||"—");
+      const body=$("decision-rows");body.replaceChildren();
+      if(!decisions.length){const tr=el("tr");const td=el("td","empty","در حال حاضر بر اساس تقاضای ثبت‌شده، قلمی برای سفارش پیشنهاد نمی‌شود.");td.colSpan=9;tr.append(td);body.append(tr);return;}
+      decisions.forEach(d=>{
+        const c=d.candidate_supplier;const s=d.stock_position||{};
+        const evidence=d.currency_comparison_status==="lowest_observed_price_candidate"?"نامزد بر اساس قیمت تاریخی":d.currency_comparison_status==="multiple_currencies_not_comparable"?"ارزهای متفاوت؛ بدون رتبه‌بندی":"سابقه قیمت کافی نیست";
+        const tr=el("tr");
+        const values=[d.product_name,number(d.recommended_order_quantity),number(s.projected_available_stock),number(s.reorder_point_quantity),c?.supplier_name||"نامشخص",c?.currency||"—",c?number(c.weighted_unit_price_minor):"—",c?.on_time_delivery_percent==null?"شواهد ناکافی":number(c.on_time_delivery_percent)+"٪",evidence];
+        values.forEach((value,i)=>tr.append(el("td",i===1?"coverage":"",String(value??"—"))));
+        body.append(tr);
+      });
+    } catch(error) {
+      error.textContent=error.message;error.hidden=false;
+      $("decision-rows").replaceChildren();
+      const tr=el("tr");const td=el("td","empty","موتور تصمیم‌یار خرید در دسترس نیست.");td.colSpan=9;tr.append(td);$("decision-rows").append(tr);
     }
   }
   async function loadSupplierConcentration() {
