@@ -34,7 +34,7 @@ class TestCommercialAnalytics(unittest.TestCase):
         )
         self.inventory.approve_purchase_order(self.approver, "DIST-AN", "PO-AN-1")
         line1 = self.inventory.purchase_order(self.actor, "DIST-AN", "PO-AN-1")["lines"][0]["id"]
-        self.inventory.receive_purchase_order_line(
+        receipt_one = self.inventory.receive_purchase_order_line(
             self.actor, "DIST-AN", "PO-AN-1", line1, "WH-AN",
             "BATCH-AN", "LOT-AN", expiry, 5, "receipt-cost-1",
         )
@@ -48,6 +48,11 @@ class TestCommercialAnalytics(unittest.TestCase):
         self.inventory.receive_purchase_order_line(
             self.actor, "DIST-AN", "PO-AN-2", line2, "WH-AN",
             "BATCH-AN", "LOT-AN", expiry, 5, "receipt-cost-2",
+        )
+        self.landed_cost_id = self.finance.record_landed_cost(
+            self.actor, "DIST-AN", receipt_one, "freight", 50, "EUR",
+            "FREIGHT-INV-001", "Inbound refrigerated transport",
+            "landed-cost-001",
         )
         self.inventory.set_batch_status(self.quality, "DIST-AN", "BATCH-AN", "released")
         self.inventory.receive_stock(
@@ -67,14 +72,44 @@ class TestCommercialAnalytics(unittest.TestCase):
         product = report["by_product"][0]
         self.assertEqual(product["quantity"], 6)
         self.assertEqual(product["revenue_minor"], 1500)
-        self.assertEqual(product["gross_profit_minor"], 850)
-        self.assertEqual(product["gross_margin_bps"], 5667)
+        self.assertEqual(product["gross_profit_minor"], 800)
+        self.assertEqual(product["gross_margin_bps"], 5333)
         self.assertTrue(product["margin_comparable"])
         allocations = self.trace.conn.execute(
             """SELECT quantity,unit_cost_minor FROM sales_fulfillment_cost_allocations
                WHERE org_id='DIST-AN' ORDER BY unit_cost_minor"""
         ).fetchall()
         self.assertEqual(allocations, [(5, 100), (1, 150)])
+
+    def test_landed_cost_is_idempotent_and_currency_locked(self):
+        duplicate = self.finance.record_landed_cost(
+            self.actor, "DIST-AN",
+            self.trace.conn.execute(
+                "SELECT id FROM goods_receipts WHERE idempotency_key='receipt-cost-1'"
+            ).fetchone()[0],
+            "freight", 50, "EUR", "FREIGHT-INV-001",
+            "Inbound refrigerated transport", "landed-cost-001",
+        )
+        self.assertEqual(duplicate, self.landed_cost_id)
+        with self.assertRaises(Exception):
+            self.finance.record_landed_cost(
+                self.actor, "DIST-AN",
+                self.trace.conn.execute(
+                    "SELECT id FROM goods_receipts WHERE idempotency_key='receipt-cost-2'"
+                ).fetchone()[0],
+                "customs", 25, "USD", "CUSTOMS-001",
+                "Import customs charge", "landed-cost-wrong-currency",
+            )
+
+    def test_landed_cost_cannot_revalue_a_partially_consumed_layer(self):
+        receipt = self.trace.conn.execute(
+            "SELECT id FROM goods_receipts WHERE idempotency_key='receipt-cost-2'"
+        ).fetchone()[0]
+        with self.assertRaises(Exception):
+            self.finance.record_landed_cost(
+                self.actor, "DIST-AN", receipt, "insurance", 20, "EUR",
+                "INS-POST-SHIP", "Late cost after dispatch", "landed-cost-late",
+            )
 
     def test_currency_mismatch_never_reports_fabricated_gross_margin(self):
         self.sales.create_sales_order(
