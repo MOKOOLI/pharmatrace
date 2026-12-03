@@ -253,10 +253,17 @@ class FinanceCore:
             raise BusinessError("payment reference is required (max 120 characters)")
         with self._transaction():
             prior = self.conn.execute(
-                "SELECT id FROM ar_payments WHERE org_id=? AND idempotency_key=?",
+                """SELECT p.id,a.invoice_id,a.amount_minor,p.payment_reference
+                   FROM ar_payments p
+                   JOIN ar_payment_allocations a ON a.payment_id=p.id AND a.org_id=p.org_id
+                   WHERE p.org_id=? AND p.idempotency_key=?""",
                 (org_id, idempotency_key),
             ).fetchone()
             if prior:
+                if (prior[1], prior[2], prior[3]) != (
+                    invoice_id, amount_minor, payment_reference.strip()
+                ):
+                    raise BusinessError("idempotency key was already used for a different payment")
                 return prior[0]
             invoice = self.conn.execute(
                 """SELECT customer_id,currency,subtotal_minor,paid_minor,status
