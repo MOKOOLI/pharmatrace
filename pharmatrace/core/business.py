@@ -467,7 +467,7 @@ class BusinessCore:
         org_id = self._tenant(claims, org_id, "procurement:manage")
         order_id = _identifier(order_id, "purchase order id")
         order = self.conn.execute(
-            """SELECT id,supplier_id,status,currency,created_by,approved_by,created_at,approved_at
+            """SELECT id,supplier_id,status,currency,created_by,approved_by,created_at,approved_at,expected_delivery_date
                FROM purchase_orders WHERE id=? AND org_id=?""",
             (order_id, org_id),
         ).fetchone()
@@ -480,7 +480,7 @@ class BusinessCore:
         ).fetchall()
         return {"id": order[0], "supplier_id": order[1], "status": order[2], "currency": order[3],
                 "created_by": order[4], "approved_by": order[5], "created_at": order[6],
-                "approved_at": order[7],
+                "approved_at": order[7], "expected_delivery_date": order[8],
                 "lines": [{"id": r[0], "product_id": r[1], "ordered_quantity": r[2],
                            "received_quantity": r[3], "unit_price_minor": r[4]} for r in lines]}
 
