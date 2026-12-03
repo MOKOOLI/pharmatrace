@@ -83,7 +83,7 @@
       products.forEach(p=>{
         const tr=el("tr");const signal=p.signal==="reorder"?"نیازمند سفارش":p.signal==="insufficient_demand_history"?"سابقه تقاضا ناکافی":"موجودی پوشش دارد";
         const status=el("span","pill "+(p.signal==="reorder"?"warning":"neutral"),signal);
-        [el("td","",p.product_name),el("td","",number(p.shipped_quantity)),el("td","coverage",number(p.available_stock)),el("td","",number(p.confirmed_incoming_within_planning_horizon)),el("td","coverage",number(p.projected_available_stock)),el("td","",number(p.excluded_from_saleable_stock)),el("td","",number(p.expiring_within_30_days_stock)),el("td","",p.projected_days_of_cover==null?"—":number(p.projected_days_of_cover)),el("td","")].forEach(td=>tr.append(td));
+        [el("td","",p.product_name),el("td","",number(p.shipped_quantity)),el("td","coverage",number(p.available_stock)),el("td","",number(p.confirmed_incoming_within_lead_time)),el("td","coverage",number(p.projected_available_stock)),el("td","",number(p.excluded_from_saleable_stock)),el("td","",number(p.expiring_within_30_days_stock)),el("td","",p.projected_days_of_cover==null?"—":number(p.projected_days_of_cover)),el("td","")].forEach(td=>tr.append(td));
         tr.lastChild.append(status);body.append(tr);
       });
     } catch(error) {
