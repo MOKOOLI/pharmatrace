@@ -17,11 +17,13 @@ def test_procurement_dashboard_assets_are_served_with_restrictive_headers():
     assert "business/procurement/stock-risk" in script.text
     assert "excluded_from_saleable_stock" in script.text
     assert "business/procurement/supplier-concentration" in script.text
+    assert "business/procurement/decision-engine" in script.text
     assert "alternative_suppliers_with_recent_order_history" in script.text
     assert "sessionStorage" in script.text
     schema = client.get("/openapi.json").json()
     assert "/business/procurement/stock-risk" in schema["paths"]
     assert "/business/procurement/supplier-concentration" in schema["paths"]
+    assert "/business/procurement/decision-engine" in schema["paths"]
     schema = client.get("/openapi.json").json()
     assert "/business/purchase-orders" in schema["paths"]
     assert "expected_delivery_date" in schema["components"]["schemas"]["PurchaseOrderIn"]["properties"]
