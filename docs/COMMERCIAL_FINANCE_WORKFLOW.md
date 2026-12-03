@@ -1,4 +1,4 @@
-# Commercial finance: credit, receivables and collections
+# Commercial finance: customer credit, receivables and collections
 
 ## Scope
 
