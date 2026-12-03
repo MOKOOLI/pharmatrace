@@ -860,7 +860,7 @@ class BusinessCore:
         ).fetchall()
         as_of_date = datetime.now(timezone.utc).date().isoformat()
         delivery_metrics = {}
-        for (order_id, supplier_id, due_date, order_status, ordered_units,
+        for (_order_id, supplier_id, due_date, order_status, ordered_units,
              on_time_units, outstanding_units) in delivery_rows:
             if due_date >= as_of_date:
                 continue
