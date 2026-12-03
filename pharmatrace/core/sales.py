@@ -315,14 +315,11 @@ class SalesCore:
                     claims, org_id, warehouse_id, batch_id, "dispatch", quantity,
                     "sales-order:" + order_id, "sf-" + secrets.token_hex(24),
                 )
+                fulfillment_line_id = secrets.token_hex(12)
                 self.conn.execute(
                     "INSERT INTO sales_fulfillment_lines(id,org_id,fulfillment_id,sales_order_line_id,batch_id,quantity,movement_id) VALUES(?,?,?,?,?,?,?)",
-                    (secrets.token_hex(12), org_id, fulfillment_id, line_id, batch_id, quantity, movement_id),
+                    (fulfillment_line_id, org_id, fulfillment_id, line_id, batch_id, quantity, movement_id),
                 )
-                fulfillment_line_id = self.conn.execute(
-                    "SELECT id FROM sales_fulfillment_lines WHERE org_id=? AND fulfillment_id=? AND sales_order_line_id=? AND batch_id=? ORDER BY rowid DESC LIMIT 1",
-                    (org_id, fulfillment_id, line_id, batch_id),
-                ).fetchone()[0]
                 cost_layers = self.conn.execute(
                     """SELECT id,remaining_quantity,unit_cost_minor,currency
                        FROM inventory_cost_layers
