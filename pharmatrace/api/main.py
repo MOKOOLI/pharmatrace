@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field, constr
 from pharmatrace.core.business import BusinessCore, BusinessError
 from pharmatrace.core.identity import IdentityStore
 from pharmatrace.core.sales import SalesCore
+from pharmatrace.core.quality import QualityCore
 from pharmatrace.core.security import AuthError, Role, TokenSigner
 from pharmatrace.core.service import DomainError, TraceService
 
@@ -21,6 +22,7 @@ signer = TokenSigner(os.getenv("PHARMATRACE_SECRET"), ttl_seconds=3600)
 identity = IdentityStore(svc.conn, signer)
 business = BusinessCore(svc.conn, svc.ledger)
 sales = SalesCore(svc.conn, svc.ledger, business)
+quality = QualityCore(svc.conn, svc.ledger, business)
 
 
 @app.exception_handler(AuthError)
@@ -131,6 +133,26 @@ class SalesFulfillmentIn(BaseModel):
     idempotency_key: Str
 
 
+class RecallIn(BaseModel):
+    recall_id: Str
+    batch_ids: list[Str] = Field(min_length=1, max_length=500)
+    reason: constr(min_length=1, max_length=1000)
+    severity: str = "high"
+
+
+class CustomerReturnIn(BaseModel):
+    return_id: Str
+    sales_order_id: Str
+    sales_order_line_id: Str
+    batch_id: Str
+    quantity: int = Field(ge=1, le=1_000_000)
+    reason: constr(min_length=1, max_length=500)
+
+
+class ReturnReviewIn(BaseModel):
+    decision: str
+
+
 class DrugIn(BaseModel):
     gtin: constr(pattern=r"^\d{8}$|^\d{12,14}$")
     name: Str
@@ -201,6 +223,37 @@ def fulfill_sales_order(order_id: str, body: SalesFulfillmentIn, c: dict = Depen
 @app.get("/business/sales-orders/{order_id}")
 def get_sales_order(order_id: str, c: dict = Depends(claims)):
     return sales.sales_order(c, c["org"], order_id)
+
+
+@app.post("/business/recalls", status_code=201)
+def create_recall(body: RecallIn, c: dict = Depends(claims)):
+    quality.create_recall(c, c["org"], body.recall_id, body.batch_ids, body.reason, body.severity)
+    return {"ok": True}
+
+
+@app.get("/business/recalls/{recall_id}")
+def get_recall_report(recall_id: str, c: dict = Depends(claims)):
+    return quality.recall_report(c, c["org"], recall_id)
+
+
+@app.post("/business/customer-returns", status_code=201)
+def register_customer_return(body: CustomerReturnIn, c: dict = Depends(claims)):
+    quality.register_customer_return(
+        c, c["org"], body.return_id, body.sales_order_id,
+        body.sales_order_line_id, body.batch_id, body.quantity, body.reason,
+    )
+    return {"ok": True}
+
+
+@app.post("/business/customer-returns/{return_id}/review")
+def review_customer_return(return_id: str, body: ReturnReviewIn, c: dict = Depends(claims)):
+    quality.review_customer_return(c, c["org"], return_id, body.decision)
+    return {"ok": True}
+
+
+@app.get("/business/customer-returns/{return_id}")
+def get_customer_return(return_id: str, c: dict = Depends(claims)):
+    return quality.return_record(c, c["org"], return_id)
 
 
 @app.post("/drugs", status_code=201)
