@@ -340,6 +340,11 @@ def record_landed_cost(receipt_id: str, body: LandedCostIn, c: dict = Depends(cl
     return {"adjustment_id": adjustment_id}
 
 
+@app.get("/business/finance/goods-receipts/{receipt_id}/landed-costs")
+def get_receipt_landed_costs(receipt_id: str, c: dict = Depends(claims)):
+    return finance.landed_costs_for_receipt(c, c["org"], receipt_id)
+
+
 @app.get("/business/finance/profitability")
 def get_profitability_report(c: dict = Depends(claims)):
     return finance.profitability_report(c, c["org"])
