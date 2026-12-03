@@ -32,6 +32,34 @@ CREATE TABLE IF NOT EXISTS recall_batches (
     FOREIGN KEY(recall_id, org_id) REFERENCES recall_cases(id, org_id),
     FOREIGN KEY(batch_id, org_id) REFERENCES batches(id, org_id)
 );
+CREATE TABLE IF NOT EXISTS recall_customer_response_events (
+    id TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL,
+    recall_id TEXT NOT NULL,
+    customer_id TEXT NOT NULL,
+    batch_id TEXT NOT NULL,
+    response_status TEXT NOT NULL CHECK (response_status IN (
+      'acknowledged','unable_to_contact','no_stock','quarantined',
+      'return_initiated','reported_destroyed'
+    )),
+    quantity_on_hand INTEGER NOT NULL DEFAULT 0 CHECK (quantity_on_hand >= 0),
+    quantity_quarantined INTEGER NOT NULL DEFAULT 0 CHECK (
+      quantity_quarantined >= 0 AND quantity_quarantined <= quantity_on_hand
+    ),
+    quantity_return_initiated INTEGER NOT NULL DEFAULT 0 CHECK (quantity_return_initiated >= 0),
+    quantity_reported_destroyed INTEGER NOT NULL DEFAULT 0 CHECK (quantity_reported_destroyed >= 0),
+    evidence_reference TEXT,
+    notes TEXT NOT NULL DEFAULT '',
+    idempotency_key TEXT NOT NULL,
+    recorded_by TEXT NOT NULL,
+    recorded_at REAL NOT NULL,
+    UNIQUE(org_id, idempotency_key),
+    FOREIGN KEY(recall_id, org_id) REFERENCES recall_cases(id, org_id),
+    FOREIGN KEY(customer_id, org_id) REFERENCES customers(id, org_id),
+    FOREIGN KEY(batch_id, org_id) REFERENCES batches(id, org_id)
+);
+CREATE INDEX IF NOT EXISTS idx_recall_response_latest
+    ON recall_customer_response_events(org_id, recall_id, customer_id, batch_id, recorded_at);
 CREATE TABLE IF NOT EXISTS customer_returns (
     id TEXT PRIMARY KEY,
     org_id TEXT NOT NULL REFERENCES organizations(id),
@@ -100,6 +128,7 @@ class QualityCore:
         if len(normalized) != len(batch_ids):
             raise BusinessError("duplicate batch in recall")
         with self._transaction():
+            batch_statuses = {}
             for batch_id in normalized:
                 row = self.conn.execute(
                     "SELECT status FROM batches WHERE id=? AND org_id=?", (batch_id, org_id)
@@ -108,6 +137,7 @@ class QualityCore:
                     raise BusinessError("recall batch not found in this organization")
                 if row[0] in {"blocked", "expired"}:
                     raise BusinessError("blocked or expired batches cannot enter a new recall")
+                batch_statuses[batch_id] = row[0]
             self.conn.execute(
                 "INSERT INTO recall_cases(id,org_id,reason,severity,created_by,created_at) VALUES(?,?,?,?,?,?)",
                 (recall_id, org_id, reason.strip(), severity, claims["sub"], time.time()),
@@ -117,14 +147,14 @@ class QualityCore:
                     "INSERT INTO recall_batches(id,org_id,recall_id,batch_id,added_at) VALUES(?,?,?,?,?)",
                     (secrets.token_hex(12), org_id, recall_id, batch_id, time.time()),
                 )
-                if row[0] == "released":
+                if batch_statuses[batch_id] == "released":
                     self.conn.execute(
                         "UPDATE batches SET status='recalled' WHERE id=? AND org_id=?",
                         (batch_id, org_id),
                     )
                     self.ledger.append(claims["sub"], "batch.status", batch_id,
                                        {"org": org_id, "from": "released", "to": "recalled"})
-                elif row[0] == "recalled":
+                elif batch_statuses[batch_id] == "recalled":
                     pass
                 # Quarantined stock remains quarantined: it is already non-saleable.
             self.ledger.append(claims["sub"], "quality.recall.create", recall_id,
@@ -160,15 +190,217 @@ class QualityCore:
              "customer_id": r[4], "quantity_shipped": r[5] or 0, "last_fulfilled_at": r[6]}
             for r in rows if r[3] is not None
         ]
+        response_rows = self.conn.execute(
+            """SELECT r.id,r.customer_id,r.batch_id,r.response_status,
+                      r.quantity_on_hand,r.quantity_quarantined,
+                      r.quantity_return_initiated,r.quantity_reported_destroyed,
+                      r.evidence_reference,r.notes,r.recorded_by,r.recorded_at
+               FROM recall_customer_response_events r
+               WHERE r.org_id=? AND r.recall_id=?
+                 AND r.id=(
+                   SELECT latest.id FROM recall_customer_response_events latest
+                   WHERE latest.org_id=r.org_id AND latest.recall_id=r.recall_id
+                     AND latest.customer_id=r.customer_id AND latest.batch_id=r.batch_id
+                   ORDER BY latest.recorded_at DESC,latest.id DESC LIMIT 1
+                 )
+               ORDER BY r.customer_id,r.batch_id""",
+            (org_id, recall_id),
+        ).fetchall()
+        response_keys = (
+            "id", "customer_id", "batch_id", "response_status", "quantity_on_hand",
+            "quantity_quarantined", "quantity_return_initiated",
+            "quantity_reported_destroyed", "evidence_reference", "notes",
+            "recorded_by", "recorded_at",
+        )
+        customer_responses = [dict(zip(response_keys, row)) for row in response_rows]
+        response_by_pair = {
+            (item["customer_id"], item["batch_id"]): item for item in customer_responses
+        }
+        affected_pairs = {(r[4], r[0]) for r in rows if r[3] is not None}
+        responded_pairs = set(response_by_pair).intersection(affected_pairs)
+        pending_pairs = sorted(affected_pairs - responded_pairs)
+        status_counts = {}
+        for item in customer_responses:
+            if (item["customer_id"], item["batch_id"]) in affected_pairs:
+                status_counts[item["response_status"]] = status_counts.get(item["response_status"], 0) + 1
+        for shipment in shipments:
+            shipment["customer_response"] = response_by_pair.get(
+                (shipment["customer_id"], shipment["batch_id"])
+            )
         batches = self.conn.execute(
             "SELECT batch_id FROM recall_batches WHERE recall_id=? AND org_id=? ORDER BY batch_id",
             (recall_id, org_id),
         ).fetchall()
+        affected_count = len(affected_pairs)
+        response_count = len(responded_pairs)
         return {
             "id": recall_id, "reason": recall[0], "severity": recall[1],
             "status": recall[2], "created_at": recall[3],
             "batches": [r[0] for r in batches], "affected_shipments": shipments,
+            "customer_responses": customer_responses,
+            "response_coverage": {
+                "affected_customer_batches": affected_count,
+                "response_recorded_customer_batches": response_count,
+                "pending_customer_batches": [
+                    {"customer_id": customer_id, "batch_id": batch_id}
+                    for customer_id, batch_id in pending_pairs
+                ],
+                "coverage_percent": round(response_count * 100 / affected_count, 1) if affected_count else None,
+                "latest_status_counts": status_counts,
+                "scope_note": "Coverage measures response records against distinct customer/batch pairs in this tenant's recorded shipments. It does not prove that a notice was delivered or that reported stock dispositions were independently verified.",
+            },
         }
+
+    def record_customer_recall_response(
+        self, claims: dict, org_id: str, recall_id: str, customer_id: str,
+        batch_id: str, response_status: str, quantity_on_hand: int = 0,
+        quantity_quarantined: int = 0, quantity_return_initiated: int = 0,
+        quantity_reported_destroyed: int = 0, evidence_reference: str | None = None,
+        notes: str = "", idempotency_key: str = "",
+    ) -> str:
+        """Append a tenant-operator-recorded customer response to a batch recall."""
+        org_id = self._tenant(claims, org_id, "recall:respond")
+        recall_id = _identifier(recall_id, "recall id")
+        customer_id = _identifier(customer_id, "customer id")
+        batch_id = _identifier(batch_id, "batch id")
+        idempotency_key = _identifier(idempotency_key, "idempotency key")
+        statuses = {
+            "acknowledged", "unable_to_contact", "no_stock",
+            "quarantined", "return_initiated", "reported_destroyed",
+        }
+        if response_status not in statuses:
+            raise BusinessError("unsupported customer recall response status")
+        quantities = {
+            "quantity_on_hand": quantity_on_hand,
+            "quantity_quarantined": quantity_quarantined,
+            "quantity_return_initiated": quantity_return_initiated,
+            "quantity_reported_destroyed": quantity_reported_destroyed,
+        }
+        for label, value in quantities.items():
+            if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 1_000_000:
+                raise BusinessError(f"{label} must be an integer between 0 and 1000000")
+        if quantity_quarantined > quantity_on_hand:
+            raise BusinessError("quarantined quantity cannot exceed customer-reported on-hand quantity")
+        if not isinstance(notes, str) or len(notes.strip()) > 1000:
+            raise BusinessError("notes must be at most 1000 characters")
+        notes = notes.strip()
+        if evidence_reference is not None:
+            if not isinstance(evidence_reference, str) or not evidence_reference.strip() or len(evidence_reference.strip()) > 160:
+                raise BusinessError("evidence reference must be 1 to 160 characters")
+            evidence_reference = evidence_reference.strip()
+        has_quantities = any(quantities.values())
+        if has_quantities and not evidence_reference:
+            raise BusinessError("an evidence reference is required when recording stock or disposition quantities")
+        if response_status == "unable_to_contact" and has_quantities:
+            raise BusinessError("unable_to_contact cannot include customer-reported quantities")
+        if response_status == "no_stock" and has_quantities:
+            raise BusinessError("no_stock requires all reported quantities to be zero")
+        if response_status == "quarantined" and quantity_quarantined == 0:
+            raise BusinessError("quarantined status requires a positive quarantined quantity")
+        if response_status == "return_initiated" and quantity_return_initiated == 0:
+            raise BusinessError("return_initiated status requires a positive return quantity")
+        if response_status == "reported_destroyed" and quantity_reported_destroyed == 0:
+            raise BusinessError("reported_destroyed status requires a positive destroyed quantity")
+        if response_status == "reported_destroyed" and not evidence_reference:
+            raise BusinessError("reported destruction requires an evidence reference")
+
+        expected = (
+            customer_id, batch_id, response_status, quantity_on_hand,
+            quantity_quarantined, quantity_return_initiated,
+            quantity_reported_destroyed, evidence_reference, notes,
+        )
+        with self._transaction():
+            prior = self.conn.execute(
+                """SELECT id,customer_id,batch_id,response_status,quantity_on_hand,
+                          quantity_quarantined,quantity_return_initiated,
+                          quantity_reported_destroyed,evidence_reference,notes
+                   FROM recall_customer_response_events
+                   WHERE org_id=? AND idempotency_key=?""",
+                (org_id, idempotency_key),
+            ).fetchone()
+            if prior:
+                if tuple(prior[1:]) != expected:
+                    raise BusinessError("idempotency key was already used with a different recall response")
+                return prior[0]
+
+            recall = self.conn.execute(
+                "SELECT status FROM recall_cases WHERE id=? AND org_id=?",
+                (recall_id, org_id),
+            ).fetchone()
+            if not recall:
+                raise BusinessError("unknown recall")
+            if recall[0] == "closed":
+                raise BusinessError("closed recalls cannot accept new customer responses")
+
+            shipped = self.conn.execute(
+                """SELECT COALESCE(SUM(sfl.quantity),0)
+                   FROM recall_batches rb
+                   JOIN sales_fulfillment_lines sfl
+                     ON sfl.batch_id=rb.batch_id AND sfl.org_id=rb.org_id
+                   JOIN sales_fulfillments sf
+                     ON sf.id=sfl.fulfillment_id AND sf.org_id=sfl.org_id
+                   JOIN sales_orders so
+                     ON so.id=sf.sales_order_id AND so.org_id=sf.org_id
+                   WHERE rb.recall_id=? AND rb.org_id=?
+                     AND rb.batch_id=? AND so.customer_id=?""",
+                (recall_id, org_id, batch_id, customer_id),
+            ).fetchone()[0]
+            if shipped <= 0:
+                raise BusinessError("customer has no recorded shipment of this recalled batch")
+            accounted = quantity_on_hand + quantity_return_initiated + quantity_reported_destroyed
+            if accounted > shipped:
+                raise BusinessError("reported on-hand, return and destruction quantities exceed recorded shipped quantity")
+
+            response_id = secrets.token_hex(16)
+            now = time.time()
+            self.conn.execute(
+                """INSERT INTO recall_customer_response_events
+                   (id,org_id,recall_id,customer_id,batch_id,response_status,
+                    quantity_on_hand,quantity_quarantined,quantity_return_initiated,
+                    quantity_reported_destroyed,evidence_reference,notes,
+                    idempotency_key,recorded_by,recorded_at)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (response_id, org_id, recall_id, customer_id, batch_id, response_status,
+                 quantity_on_hand, quantity_quarantined, quantity_return_initiated,
+                 quantity_reported_destroyed, evidence_reference, notes,
+                 idempotency_key, claims["sub"], now),
+            )
+            self.ledger.append(
+                claims["sub"], "quality.recall.customer_response", response_id,
+                {"org": org_id, "recall": recall_id, "customer": customer_id,
+                 "batch": batch_id, "status": response_status,
+                 "quantity_on_hand": quantity_on_hand,
+                 "quantity_quarantined": quantity_quarantined,
+                 "quantity_return_initiated": quantity_return_initiated,
+                 "quantity_reported_destroyed": quantity_reported_destroyed,
+                 "evidence_reference": evidence_reference},
+            )
+            return response_id
+
+    def recall_customer_response_history(self, claims: dict, org_id: str, recall_id: str) -> dict:
+        org_id = self._tenant(claims, org_id, "recall:read")
+        recall_id = _identifier(recall_id, "recall id")
+        if not self.conn.execute(
+            "SELECT 1 FROM recall_cases WHERE id=? AND org_id=?", (recall_id, org_id)
+        ).fetchone():
+            raise BusinessError("unknown recall")
+        rows = self.conn.execute(
+            """SELECT id,customer_id,batch_id,response_status,quantity_on_hand,
+                      quantity_quarantined,quantity_return_initiated,
+                      quantity_reported_destroyed,evidence_reference,notes,
+                      recorded_by,recorded_at
+               FROM recall_customer_response_events
+               WHERE org_id=? AND recall_id=?
+               ORDER BY recorded_at,id""",
+            (org_id, recall_id),
+        ).fetchall()
+        keys = (
+            "id", "customer_id", "batch_id", "response_status", "quantity_on_hand",
+            "quantity_quarantined", "quantity_return_initiated",
+            "quantity_reported_destroyed", "evidence_reference", "notes",
+            "recorded_by", "recorded_at",
+        )
+        return {"recall_id": recall_id, "events": [dict(zip(keys, row)) for row in rows]}
 
     def register_customer_return(self, claims: dict, org_id: str, return_id: str,
                                  sales_order_id: str, sales_order_line_id: str,
