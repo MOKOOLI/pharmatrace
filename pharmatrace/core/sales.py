@@ -219,6 +219,7 @@ class SalesCore:
             if not outstanding:
                 raise BusinessError("sales order has no outstanding quantities")
             allocations = []
+            planned_available = {}
             today = date.today().isoformat()
             for line_id, product_id, remaining in outstanding:
                 stock = self.conn.execute(
@@ -231,9 +232,13 @@ class SalesCore:
                     (org_id, warehouse_id, product_id, today),
                 ).fetchall()
                 for batch_id, on_hand, reserved in stock:
-                    take = min(remaining, on_hand - reserved)
+                    batch_key = (warehouse_id, batch_id)
+                    if batch_key not in planned_available:
+                        planned_available[batch_key] = on_hand - reserved
+                    take = min(remaining, planned_available[batch_key])
                     if take:
                         allocations.append((line_id, batch_id, take))
+                        planned_available[batch_key] -= take
                         remaining -= take
                     if remaining == 0:
                         break
