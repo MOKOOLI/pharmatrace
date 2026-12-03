@@ -342,8 +342,8 @@ class BusinessCore:
         key = _identifier(idempotency_key, "idempotency key")
         with self._transaction():
             already = self.conn.execute(
-                "SELECT id FROM inventory_movements WHERE org_id=? AND idempotency_key LIKE ?",
-                (org_id, key + ".%"),
+                "SELECT id FROM inventory_movements WHERE org_id=? AND substr(idempotency_key,1,?)=?",
+                (org_id, len(key) + 1, key + "."),
             ).fetchall()
             if already:
                 rows = self.conn.execute(
