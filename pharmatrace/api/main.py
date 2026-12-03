@@ -265,6 +265,12 @@ def login(body: LoginIn):
     return {"access_token": token, "token_type": "bearer"}
 
 
+@app.get("/business/procurement/supplier-intelligence")
+def supplier_intelligence(c: dict = Depends(claims)):
+    """Tenant-scoped supplier scorecards based on recorded procurement evidence."""
+    return business.supplier_intelligence(c, c["org"])
+
+
 @app.post("/business/customers", status_code=201)
 def register_customer(body: CustomerIn, c: dict = Depends(claims)):
     sales.register_customer(c, c["org"], body.customer_id, body.legal_name, body.customer_type)
