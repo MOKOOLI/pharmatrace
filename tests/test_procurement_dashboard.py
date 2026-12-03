@@ -30,6 +30,11 @@ def test_procurement_dashboard_assets_are_served_with_restrictive_headers():
     assert "/business/procurement/rfqs/{rfq_id}/award" in schema["paths"]
     assert "استعلام رسمی قیمت" in page.text
     assert "business/procurement/rfqs" in script.text
+    assert "rfq-create-form" in page.text
+    assert "rfq-quote-form" in page.text
+    assert "rfq-award-form" in page.text
+    assert "internal_staff_entry" in script.text
+
 
     schema = client.get("/openapi.json").json()
     assert "/business/purchase-orders" in schema["paths"]
