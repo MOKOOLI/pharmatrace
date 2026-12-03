@@ -94,7 +94,7 @@ class TestCommercialAnalytics(unittest.TestCase):
             self.trace.conn.execute(
                 "SELECT id FROM goods_receipts WHERE idempotency_key='receipt-cost-1'"
             ).fetchone()[0],
-            "freight", 50, "EUR", "FREIGHT-INV-001",
+            "freight", 52, "EUR", "FREIGHT-INV-001",
             "Inbound refrigerated transport", "landed-cost-001",
         )
         self.assertEqual(duplicate, self.landed_cost_id)
