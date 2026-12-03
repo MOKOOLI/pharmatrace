@@ -1,0 +1,106 @@
+import unittest
+from datetime import date, timedelta
+
+from pharmatrace.core.business import BusinessCore
+from pharmatrace.core.finance import FinanceCore
+from pharmatrace.core.sales import SalesCore
+from pharmatrace.core.security import Role
+from pharmatrace.core.service import TraceService
+from tests.helpers import claims
+
+
+class TestCommercialAnalytics(unittest.TestCase):
+    def setUp(self):
+        self.trace = TraceService()
+        self.inventory = BusinessCore(self.trace.conn, self.trace.ledger)
+        self.sales = SalesCore(self.trace.conn, self.trace.ledger, self.inventory)
+        self.finance = FinanceCore(self.trace.conn, self.trace.ledger, self.inventory)
+        self.inventory.provision_organization("DIST-AN", "Analytics Distributor", "distributor")
+        self.actor = claims(Role.DISTRIBUTOR, "DIST-AN", "buyer-operator")
+        self.approver = claims(Role.DISTRIBUTOR, "DIST-AN", "buyer-approver")
+        self.quality = claims(Role.REGULATOR, "DIST-AN", "quality-officer")
+        self.inventory.create_site(self.actor, "DIST-AN", "SITE-AN", "MAIN", "Main site", "warehouse")
+        self.inventory.create_warehouse(self.actor, "DIST-AN", "WH-AN", "SITE-AN", "CENTRAL", "Central")
+        self.inventory.register_product(
+            self.actor, "DIST-AN", "PROD-AN", "05012345678900", "Amoxicillin 500 mg"
+        )
+        self.inventory.register_supplier(self.actor, "DIST-AN", "SUP-AN", "Qualified supplier")
+        self.inventory.qualify_supplier(self.quality, "DIST-AN", "SUP-AN", "approved")
+        expiry = (date.today() + timedelta(days=180)).isoformat()
+        self.inventory.create_purchase_order(
+            self.actor, "DIST-AN", "PO-AN-1", "SUP-AN",
+            [{"product_id": "PROD-AN", "quantity": 5, "unit_price_minor": 100}],
+            "EUR",
+        )
+        self.inventory.approve_purchase_order(self.approver, "DIST-AN", "PO-AN-1")
+        line1 = self.inventory.purchase_order(self.actor, "DIST-AN", "PO-AN-1")["lines"][0]["id"]
+        self.inventory.receive_purchase_order_line(
+            self.actor, "DIST-AN", "PO-AN-1", line1, "WH-AN",
+            "BATCH-AN", "LOT-AN", expiry, 5, "receipt-cost-1",
+        )
+        self.inventory.create_purchase_order(
+            self.actor, "DIST-AN", "PO-AN-2", "SUP-AN",
+            [{"product_id": "PROD-AN", "quantity": 5, "unit_price_minor": 150}],
+            "EUR",
+        )
+        self.inventory.approve_purchase_order(self.approver, "DIST-AN", "PO-AN-2")
+        line2 = self.inventory.purchase_order(self.actor, "DIST-AN", "PO-AN-2")["lines"][0]["id"]
+        self.inventory.receive_purchase_order_line(
+            self.actor, "DIST-AN", "PO-AN-2", line2, "WH-AN",
+            "BATCH-AN", "LOT-AN", expiry, 5, "receipt-cost-2",
+        )
+        self.inventory.set_batch_status(self.quality, "DIST-AN", "BATCH-AN", "released")
+        self.inventory.receive_stock(
+            self.actor, "DIST-AN", "WH-AN", "BATCH-AN", 10, "quality-released receipt", "stock-cost-1"
+        )
+        self.sales.register_customer(self.actor, "DIST-AN", "CUST-AN", "Regional Pharmacy")
+        self.sales.create_sales_order(
+            self.actor, "DIST-AN", "SO-AN", "CUST-AN",
+            [{"product_id": "PROD-AN", "quantity": 6, "unit_price_minor": 250}],
+            "EUR",
+        )
+        self.sales.approve_sales_order(self.approver, "DIST-AN", "SO-AN")
+        self.sales.fulfill_sales_order(self.actor, "DIST-AN", "SO-AN", "WH-AN", "fulfil-cost-1")
+
+    def test_batch_cost_is_allocated_to_fulfilment_and_profit(self):
+        report = self.finance.profitability_report(self.actor, "DIST-AN")
+        product = report["by_product"][0]
+        self.assertEqual(product["quantity"], 6)
+        self.assertEqual(product["revenue_minor"], 1500)
+        self.assertEqual(product["gross_profit_minor"], 850)
+        self.assertEqual(product["gross_margin_bps"], 5667)
+        self.assertTrue(product["margin_comparable"])
+        allocations = self.trace.conn.execute(
+            """SELECT quantity,unit_cost_minor FROM sales_fulfillment_cost_allocations
+               WHERE org_id='DIST-AN' ORDER BY unit_cost_minor"""
+        ).fetchall()
+        self.assertEqual(allocations, [(5, 100), (1, 150)])
+
+    def test_inventory_capital_uses_remaining_cost_layer_quantity(self):
+        report = self.finance.inventory_capital_report(self.actor, "DIST-AN")
+        product = report["products"][0]
+        self.assertEqual(product["on_hand_quantity"], 4)
+        self.assertEqual(product["cost_layers_by_currency"][0]["costed_quantity"], 4)
+        self.assertEqual(product["cost_layers_by_currency"][0]["inventory_cost_minor"], 600)
+        self.assertEqual(product["uncosted_or_reconciliation_quantity"], 0)
+        self.assertTrue(product["valuation_complete"])
+
+    def test_replenishment_uses_fulfilled_units_not_ordered_units(self):
+        report = self.finance.replenishment_report(
+            self.actor, "DIST-AN", window_days=90,
+            lead_time_days=30, safety_stock_days=14,
+        )
+        product = report["products"][0]
+        self.assertEqual(product["shipped_quantity"], 6)
+        self.assertEqual(product["available_stock"], 4)
+        self.assertEqual(product["reorder_point_quantity"], 3)
+        self.assertEqual(product["suggested_reorder_quantity"], 0)
+
+    def test_cross_tenant_analytics_are_denied(self):
+        outsider = claims(Role.DISTRIBUTOR, "OTHER-AN", "outsider")
+        with self.assertRaises(Exception):
+            self.finance.profitability_report(outsider, "DIST-AN")
+
+
+if __name__ == "__main__":
+    unittest.main()
