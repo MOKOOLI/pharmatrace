@@ -1,12 +1,14 @@
 """FastAPI layer. Run: uvicorn pharmatrace.api.main:app --reload"""
 from __future__ import annotations
 
+import csv
+import io
 import os
 from dataclasses import asdict
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field, constr
 
 from pharmatrace.core.business import BusinessCore, BusinessError
@@ -306,6 +308,59 @@ def create_recall(body: RecallIn, c: dict = Depends(claims)):
 @app.get("/business/recalls/{recall_id}")
 def get_recall_report(recall_id: str, c: dict = Depends(claims)):
     return quality.recall_report(c, c["org"], recall_id)
+
+
+@app.get("/business/recalls/{recall_id}/export.csv")
+def export_recall_report_csv(recall_id: str, c: dict = Depends(claims)):
+    """Download a tenant-scoped recall reconciliation CSV for operational follow-up."""
+    report = quality.recall_report(c, c["org"], recall_id)
+    response_by_pair = {
+        (item["customer_id"], item["batch_id"]): item
+        for item in report["customer_responses"]
+    }
+
+    def safe_cell(value):
+        if value is None:
+            return ""
+        if isinstance(value, str) and value[:1] in {"=", "+", "-", "@", "\t", "\r"}:
+            return "'" + value
+        return value
+
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow([
+        "recall_id", "severity", "recall_status", "reason",
+        "customer_id", "sales_order_id", "batch_id", "lot", "expiry",
+        "quantity_shipped", "response_status", "quantity_on_hand",
+        "quantity_quarantined", "quantity_return_initiated",
+        "quantity_reported_destroyed", "evidence_reference",
+        "response_recorded_at",
+    ])
+    for shipment in report["affected_shipments"]:
+        response = response_by_pair.get((shipment["customer_id"], shipment["batch_id"]), {})
+        writer.writerow([
+            safe_cell(report["id"]), safe_cell(report["severity"]),
+            safe_cell(report["status"]), safe_cell(report["reason"]),
+            safe_cell(shipment["customer_id"]), safe_cell(shipment["sales_order_id"]),
+            safe_cell(shipment["batch_id"]), safe_cell(shipment["lot"]),
+            safe_cell(shipment["expiry"]), shipment["quantity_shipped"],
+            safe_cell(response.get("response_status")),
+            response.get("quantity_on_hand", ""),
+            response.get("quantity_quarantined", ""),
+            response.get("quantity_return_initiated", ""),
+            response.get("quantity_reported_destroyed", ""),
+            safe_cell(response.get("evidence_reference")),
+            response.get("recorded_at", ""),
+        ])
+    output.seek(0)
+    return StreamingResponse(
+        iter([output.getvalue()]),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="recall-{recall_id}-reconciliation.csv"',
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @app.post("/business/recalls/{recall_id}/portal-links", status_code=201)
