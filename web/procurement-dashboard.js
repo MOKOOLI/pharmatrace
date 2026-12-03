@@ -144,6 +144,61 @@
       const tr=el("tr");const td=el("td","empty","تحلیل وابستگی تأمین در دسترس نیست.");td.colSpan=6;tr.append(td);$("concentration-rows").append(tr);
     }
   }
+  function rfqMessage(message){const box=$("rfq-error");box.textContent=message||"";box.hidden=!message;}
+  async function loadRFQ(id){
+    rfqMessage("");
+    const response=await api("/business/procurement/rfqs/"+encodeURIComponent(id));
+    const data=await response.json();
+    $("rfq-load-id").value=data.rfq_id;$("quote-rfq-id").value=data.rfq_id;$("award-rfq-id").value=data.rfq_id;
+    const summary=$("rfq-summary");summary.hidden=false;
+    summary.textContent=data.rfq_id+" — "+data.product_name+" | مقدار: "+number(data.requested_quantity)+" | ارز: "+data.currency+" | مهلت: "+data.closing_date+" | وضعیت: "+data.status+" | پیشنهاد قابل مقایسه: "+number(data.comparable_quote_count);
+    const body=$("rfq-quote-rows");body.replaceChildren();
+    if(!data.quotes.length){const tr=el("tr");const td=el("td","empty","هنوز پیشنهادی برای این استعلام ثبت نشده است.");td.colSpan=8;tr.append(td);body.append(tr);return;}
+    data.quotes.forEach(q=>{
+      const tr=el("tr");
+      const eligible=q.meets_requested_quantity&&q.is_valid&&q.currency===data.currency&&data.invited_suppliers.some(s=>s.supplier_id===q.supplier_id&&s.qualification_status==="approved");
+      const values=[q.supplier_name,number(q.unit_price_minor),q.currency,number(q.minimum_order_quantity),number(q.lead_time_days)+" روز",q.valid_until,eligible?"قابل مقایسه":"نیازمند بررسی",q.quote_id];
+      values.forEach((v,i)=>tr.append(el("td",i===1?"coverage":"",String(v??"—"))));
+      if(eligible&&data.status==="open"){
+        const pick=el("button","button subtle","انتخاب");
+        pick.type="button";pick.addEventListener("click",()=>{$("award-quote-id").value=q.quote_id;});
+        tr.lastChild.append(document.createTextNode(" "),pick);
+      }
+      body.append(tr);
+    });
+  }
+  $("rfq-create-form").addEventListener("submit",async event=>{
+    event.preventDefault();rfqMessage("");
+    try{
+      const supplierIds=$("rfq-suppliers").value.split(",").map(x=>x.trim()).filter(Boolean);
+      const payload={rfq_id:$("rfq-new-id").value.trim(),product_id:$("rfq-product-id").value.trim(),requested_quantity:Number($("rfq-quantity").value),currency:$("rfq-currency").value,closing_date:$("rfq-closing-date").value,supplier_ids:supplierIds};
+      const response=await api("/business/procurement/rfqs",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+      const data=await response.json();$("rfq-load-id").value=data.rfq_id;await loadRFQ(data.rfq_id);
+    }catch(error){rfqMessage(error.message);}
+  });
+  $("rfq-quote-form").addEventListener("submit",async event=>{
+    event.preventDefault();rfqMessage("");
+    try{
+      const id=$("quote-rfq-id").value.trim(),supplier=$("quote-supplier-id").value.trim();
+      const payload={unit_price_minor:Number($("quote-price").value),currency:$("quote-currency").value,minimum_order_quantity:Number($("quote-moq").value),lead_time_days:Number($("quote-lead").value),valid_until:$("quote-valid-until").value,notes:$("quote-notes").value};
+      await api("/business/procurement/rfqs/"+encodeURIComponent(id)+"/quotes/"+encodeURIComponent(supplier),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+      await loadRFQ(id);
+    }catch(error){rfqMessage(error.message);}
+  });
+  $("rfq-load-form").addEventListener("submit",async event=>{
+    event.preventDefault();try{await loadRFQ($("rfq-load-id").value.trim());}catch(error){rfqMessage(error.message);}
+  });
+  $("rfq-award-form").addEventListener("submit",async event=>{
+    event.preventDefault();rfqMessage("");
+    try{
+      const id=$("award-rfq-id").value.trim();
+      const payload={quote_id:$("award-quote-id").value.trim(),order_id:$("award-order-id").value.trim()};
+      const response=await api("/business/procurement/rfqs/"+encodeURIComponent(id)+"/award",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+      const data=await response.json();
+      rfqMessage("پیش‌نویس سفارش "+data.purchase_order_id+" ساخته شد. برای نهایی‌شدن، تأیید کاربر دوم در گردش‌کار سفارش خرید الزامی است.");
+      await loadRFQ(id);
+    }catch(error){rfqMessage(error.message);}
+  });
   function renderDetail(id,scroll=true) {
     const s=state.suppliers.find(x=>x.supplier_id===id); if(!s)return; state.selected=id;
     $("detail-title").textContent=s.legal_name+" — "+(labels[s.qualification_status]||s.qualification_status);
@@ -170,5 +225,8 @@
   $("login-form").addEventListener("submit",login);$("refresh").addEventListener("click",loadDashboard);$("logout").addEventListener("click",logout);
   $("search").addEventListener("input",renderRows);$("qualification-filter").addEventListener("change",renderRows);
   $("close-detail").addEventListener("click",()=>{$("detail-panel").hidden=true;state.selected=null;});
+  const today=new Date();const localDate=new Date(today.getTime()-today.getTimezoneOffset()*60000).toISOString().slice(0,10);
+  $("rfq-closing-date").min=localDate;$("quote-valid-until").min=localDate;
+
   if(state.token){setAuthenticated(true);loadDashboard();}
 })();
