@@ -33,7 +33,7 @@ def test_procurement_dashboard_assets_are_served_with_restrictive_headers():
     assert "rfq-create-form" in page.text
     assert "rfq-quote-form" in page.text
     assert "rfq-award-form" in page.text
-    assert "internal_staff_entry" in script.text
+    assert "quotes/" in script.text
 
 
     schema = client.get("/openapi.json").json()
