@@ -1132,7 +1132,7 @@ class BusinessCore:
                 claims["sub"], "procurement.rfq.create", rfq_id,
                 {"org": org_id, "product": product_id, "quantity": requested_quantity,
                  "currency": currency, "closing_date": closing_date,
-                 "invited_supplier_count": len(normalized_ids)},
+                 "invited_supplier_count": len(normalized_ids), "invited_suppliers": normalized_ids},
             )
 
     def submit_rfq_quote(
