@@ -82,6 +82,30 @@ CREATE TABLE IF NOT EXISTS ar_payment_allocations (
 CREATE INDEX IF NOT EXISTS idx_ar_invoices_due ON ar_invoices(org_id, status, due_date);
 CREATE INDEX IF NOT EXISTS idx_ar_invoices_customer ON ar_invoices(org_id, customer_id, currency);
 CREATE INDEX IF NOT EXISTS idx_ar_payments_customer ON ar_payments(org_id, customer_id, received_at);
+CREATE TABLE IF NOT EXISTS landed_cost_adjustments (
+    id TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL,
+    cost_layer_id TEXT NOT NULL,
+    category TEXT NOT NULL CHECK (category IN ('freight','insurance','customs','cold_chain','handling','other')),
+    amount_minor INTEGER NOT NULL CHECK (amount_minor > 0),
+    currency TEXT NOT NULL CHECK (currency IN ('EUR','USD','GBP','IRR','AED')),
+    reference TEXT NOT NULL,
+    description TEXT NOT NULL,
+    idempotency_key TEXT NOT NULL,
+    recorded_by TEXT NOT NULL,
+    recorded_at REAL NOT NULL,
+    UNIQUE(org_id, idempotency_key),
+    FOREIGN KEY(cost_layer_id, org_id) REFERENCES inventory_cost_layers(id, org_id)
+);
+CREATE INDEX IF NOT EXISTS idx_landed_cost_layer
+    ON landed_cost_adjustments(org_id, cost_layer_id, recorded_at);
+CREATE TABLE IF NOT EXISTS sales_fulfillment_cost_amounts (
+    allocation_id TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL,
+    cost_total_minor INTEGER NOT NULL CHECK (cost_total_minor >= 0),
+    FOREIGN KEY(allocation_id) REFERENCES sales_fulfillment_cost_allocations(id),
+    FOREIGN KEY(org_id) REFERENCES organizations(id)
+);
 """
 
 
@@ -393,6 +417,70 @@ class FinanceCore:
             item[bucket] += row[5]
         return {"as_of": cutoff.isoformat(), "invoices": invoices, "totals_by_currency": totals}
 
+
+    def record_landed_cost(
+        self, claims: dict, org_id: str, receipt_id: str, category: str,
+        amount_minor: int, currency: str, reference: str,
+        description: str, idempotency_key: str,
+    ) -> str:
+        org_id = self._tenant(claims, org_id, "finance:manage")
+        receipt_id = _identifier(receipt_id, "goods receipt id")
+        idempotency_key = _identifier(idempotency_key, "idempotency key")
+        if category not in {"freight", "insurance", "customs", "cold_chain", "handling", "other"}:
+            raise BusinessError("unsupported landed-cost category")
+        if isinstance(amount_minor, bool) or not isinstance(amount_minor, int) or not 1 <= amount_minor <= 10**15:
+            raise BusinessError("landed cost must be a positive integer in minor currency units")
+        currency = self._currency(currency)
+        if not isinstance(reference, str) or not reference.strip() or len(reference.strip()) > 120:
+            raise BusinessError("source reference is required (max 120 characters)")
+        if not isinstance(description, str) or not description.strip() or len(description.strip()) > 500:
+            raise BusinessError("description is required (max 500 characters)")
+        with self._transaction():
+            prior = self.conn.execute(
+                """SELECT id,cost_layer_id,category,amount_minor,currency,reference,description
+                   FROM landed_cost_adjustments WHERE org_id=? AND idempotency_key=?""",
+                (org_id, idempotency_key),
+            ).fetchone()
+            if prior:
+                expected = (category, amount_minor, currency, reference.strip(), description.strip())
+                if prior[2:] != expected:
+                    raise BusinessError("idempotency key was already used with a different landed cost")
+                return prior[0]
+            layer = self.conn.execute(
+                """SELECT l.id,l.quantity,l.remaining_quantity,l.currency
+                   FROM goods_receipts gr
+                   JOIN inventory_cost_layers l
+                     ON l.goods_receipt_id=gr.id AND l.org_id=gr.org_id
+                   WHERE gr.id=? AND gr.org_id=?""",
+                (receipt_id, org_id),
+            ).fetchone()
+            if not layer:
+                raise BusinessError("goods receipt cost layer not found")
+            layer_id, quantity, remaining, layer_currency = layer
+            if layer_currency != currency:
+                raise BusinessError("landed cost currency must match the receipt purchase currency")
+            if quantity != remaining:
+                raise BusinessError("landed costs must be recorded before any units from the receipt are dispatched")
+            self.conn.execute(
+                """INSERT INTO landed_cost_adjustments
+                   (id,org_id,cost_layer_id,category,amount_minor,currency,reference,
+                    description,idempotency_key,recorded_by,recorded_at)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                (secrets.token_hex(16), org_id, layer_id, category, amount_minor,
+                 currency, reference.strip(), description.strip(), idempotency_key,
+                 claims["sub"], time.time()),
+            )
+            adjustment_id = self.conn.execute(
+                "SELECT id FROM landed_cost_adjustments WHERE org_id=? AND idempotency_key=?",
+                (org_id, idempotency_key),
+            ).fetchone()[0]
+            self.ledger.append(
+                claims["sub"], "finance.landed_cost.record", adjustment_id,
+                {"org": org_id, "receipt": receipt_id, "cost_layer": layer_id,
+                 "category": category, "amount_minor": amount_minor,
+                 "currency": currency, "reference": reference.strip()},
+            )
+            return adjustment_id
 
     def profitability_report(self, claims: dict, org_id: str) -> dict:
         """Gross contribution by product/customer; never mixes currencies."""
