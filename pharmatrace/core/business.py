@@ -176,6 +176,53 @@ CREATE INDEX IF NOT EXISTS idx_cost_layers_stock
 CREATE INDEX IF NOT EXISTS idx_batches_expiry ON batches(org_id, expiry, status);
 CREATE INDEX IF NOT EXISTS idx_inventory_org_warehouse ON inventory_balances(org_id, warehouse_id);
 CREATE INDEX IF NOT EXISTS idx_movements_org_time ON inventory_movements(org_id, occurred_at);
+CREATE TABLE IF NOT EXISTS procurement_rfqs (
+    id TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL REFERENCES organizations(id),
+    product_id TEXT NOT NULL,
+    requested_quantity INTEGER NOT NULL CHECK (requested_quantity > 0),
+    currency TEXT NOT NULL,
+    closing_date TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','awarded','closed','cancelled')),
+    created_by TEXT NOT NULL,
+    created_at REAL NOT NULL,
+    awarded_quote_id TEXT,
+    purchase_order_id TEXT,
+    UNIQUE(id, org_id),
+    FOREIGN KEY(product_id, org_id) REFERENCES business_products(id, org_id)
+);
+CREATE TABLE IF NOT EXISTS procurement_rfq_invitations (
+    rfq_id TEXT NOT NULL,
+    org_id TEXT NOT NULL,
+    supplier_id TEXT NOT NULL,
+    invited_at REAL NOT NULL,
+    PRIMARY KEY(rfq_id, supplier_id),
+    FOREIGN KEY(rfq_id, org_id) REFERENCES procurement_rfqs(id, org_id),
+    FOREIGN KEY(supplier_id, org_id) REFERENCES suppliers(id, org_id)
+);
+CREATE TABLE IF NOT EXISTS procurement_rfq_quotes (
+    id TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL,
+    rfq_id TEXT NOT NULL,
+    supplier_id TEXT NOT NULL,
+    unit_price_minor INTEGER NOT NULL CHECK (unit_price_minor >= 0),
+    currency TEXT NOT NULL,
+    minimum_order_quantity INTEGER NOT NULL CHECK (minimum_order_quantity > 0),
+    lead_time_days INTEGER NOT NULL CHECK (lead_time_days BETWEEN 1 AND 730),
+    valid_until TEXT NOT NULL,
+    notes TEXT NOT NULL DEFAULT '',
+    submitted_by TEXT NOT NULL,
+    submitted_at REAL NOT NULL,
+    status TEXT NOT NULL DEFAULT 'submitted' CHECK (status IN ('submitted','selected','not_selected')),
+    UNIQUE(rfq_id, supplier_id),
+    UNIQUE(id, org_id),
+    FOREIGN KEY(rfq_id, org_id) REFERENCES procurement_rfqs(id, org_id),
+    FOREIGN KEY(supplier_id, org_id) REFERENCES suppliers(id, org_id)
+);
+CREATE INDEX IF NOT EXISTS idx_procurement_rfqs_org_status
+    ON procurement_rfqs(org_id, status, created_at);
+CREATE INDEX IF NOT EXISTS idx_procurement_rfq_quotes_rfq
+    ON procurement_rfq_quotes(org_id, rfq_id, status);
 """
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$")
@@ -1027,3 +1074,250 @@ class BusinessCore:
             "methodology": "Concentration is based on ordered units from approved suppliers with non-draft, non-cancelled purchase orders created within the selected window. Alternative suppliers are shown only when qualification is approved and recent purchase-order history exists. This is a sourcing exposure indicator, not proof of capacity, availability, or product equivalence.",
             "scope": "organization",
         }
+
+
+    def create_rfq(
+        self, claims: dict, org_id: str, rfq_id: str, product_id: str,
+        requested_quantity: int, currency: str, closing_date: str,
+        supplier_ids: list[str],
+    ) -> None:
+        """Create a tenant-scoped RFQ and invite currently approved suppliers."""
+        org_id = self._tenant(claims, org_id, "procurement:manage")
+        rfq_id = _identifier(rfq_id, "RFQ id")
+        product_id = _identifier(product_id, "product id")
+        requested_quantity = _positive_quantity(requested_quantity)
+        if currency not in {"EUR", "USD", "GBP", "IRR", "AED"}:
+            raise BusinessError("unsupported RFQ currency")
+        try:
+            parsed_close = date.fromisoformat(closing_date)
+        except (TypeError, ValueError):
+            raise BusinessError("closing_date must be a valid ISO date (YYYY-MM-DD)")
+        if parsed_close.isoformat() != closing_date or parsed_close < date.today():
+            raise BusinessError("closing_date must be today or a future date in YYYY-MM-DD format")
+        if not isinstance(supplier_ids, list) or not 1 <= len(supplier_ids) <= 100:
+            raise BusinessError("RFQ must invite between 1 and 100 suppliers")
+        normalized_ids = [_identifier(item, "supplier id") for item in supplier_ids]
+        if len(set(normalized_ids)) != len(normalized_ids):
+            raise BusinessError("duplicate supplier invitations are not allowed")
+        with self._transaction():
+            product = self.conn.execute(
+                "SELECT id FROM business_products WHERE id=? AND org_id=? AND active=1",
+                (product_id, org_id),
+            ).fetchone()
+            if not product:
+                raise BusinessError("active product not found in this organization")
+            placeholders = ",".join("?" for _ in normalized_ids)
+            approved = {
+                row[0] for row in self.conn.execute(
+                    f"SELECT id FROM suppliers WHERE org_id=? AND qualification_status='approved' AND id IN ({placeholders})",
+                    (org_id, *normalized_ids),
+                ).fetchall()
+            }
+            if approved != set(normalized_ids):
+                raise BusinessError("all invited suppliers must be currently approved in this organization")
+            now = time.time()
+            self.conn.execute(
+                """INSERT INTO procurement_rfqs
+                   (id,org_id,product_id,requested_quantity,currency,closing_date,created_by,created_at)
+                   VALUES(?,?,?,?,?,?,?,?)""",
+                (rfq_id, org_id, product_id, requested_quantity, currency,
+                 closing_date, claims["sub"], now),
+            )
+            self.conn.executemany(
+                """INSERT INTO procurement_rfq_invitations(rfq_id,org_id,supplier_id,invited_at)
+                   VALUES(?,?,?,?)""",
+                [(rfq_id, org_id, supplier_id, now) for supplier_id in normalized_ids],
+            )
+            self.ledger.append(
+                claims["sub"], "procurement.rfq.create", rfq_id,
+                {"org": org_id, "product": product_id, "quantity": requested_quantity,
+                 "currency": currency, "closing_date": closing_date,
+                 "invited_supplier_count": len(normalized_ids)},
+            )
+
+    def submit_rfq_quote(
+        self, claims: dict, org_id: str, rfq_id: str, supplier_id: str,
+        unit_price_minor: int, currency: str, minimum_order_quantity: int,
+        lead_time_days: int, valid_until: str, notes: str = "",
+    ) -> str:
+        """Record a supplier quote entered by an authorized organization user."""
+        org_id = self._tenant(claims, org_id, "procurement:manage")
+        rfq_id = _identifier(rfq_id, "RFQ id")
+        supplier_id = _identifier(supplier_id, "supplier id")
+        if isinstance(unit_price_minor, bool) or not isinstance(unit_price_minor, int) or not 0 <= unit_price_minor <= 10**12:
+            raise BusinessError("unit_price_minor must be a non-negative integer")
+        minimum_order_quantity = _positive_quantity(minimum_order_quantity)
+        if isinstance(lead_time_days, bool) or not isinstance(lead_time_days, int) or not 1 <= lead_time_days <= 730:
+            raise BusinessError("lead_time_days must be between 1 and 730")
+        if not isinstance(notes, str) or len(notes) > 1000:
+            raise BusinessError("quote notes must be at most 1000 characters")
+        try:
+            parsed_validity = date.fromisoformat(valid_until)
+        except (TypeError, ValueError):
+            raise BusinessError("valid_until must be a valid ISO date (YYYY-MM-DD)")
+        if parsed_validity.isoformat() != valid_until or parsed_validity < date.today():
+            raise BusinessError("quote validity must be today or a future date")
+        quote_id = secrets.token_hex(16)
+        with self._transaction():
+            rfq = self.conn.execute(
+                "SELECT currency,status,closing_date FROM procurement_rfqs WHERE id=? AND org_id=?",
+                (rfq_id, org_id),
+            ).fetchone()
+            if not rfq:
+                raise BusinessError("unknown RFQ")
+            if rfq[1] != "open" or rfq[2] < date.today().isoformat():
+                raise BusinessError("RFQ is not open for quotes")
+            if currency != rfq[0]:
+                raise BusinessError("quote currency must match the RFQ currency")
+            supplier = self.conn.execute(
+                """SELECT s.qualification_status FROM suppliers s
+                   JOIN procurement_rfq_invitations i
+                     ON i.supplier_id=s.id AND i.org_id=s.org_id
+                   WHERE i.rfq_id=? AND s.id=? AND s.org_id=?""",
+                (rfq_id, supplier_id, org_id),
+            ).fetchone()
+            if not supplier or supplier[0] != "approved":
+                raise BusinessError("quote requires an invited, currently approved supplier")
+            try:
+                self.conn.execute(
+                    """INSERT INTO procurement_rfq_quotes
+                       (id,org_id,rfq_id,supplier_id,unit_price_minor,currency,
+                        minimum_order_quantity,lead_time_days,valid_until,notes,submitted_by,submitted_at)
+                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (quote_id, org_id, rfq_id, supplier_id, unit_price_minor, currency,
+                     minimum_order_quantity, lead_time_days, valid_until, notes.strip(),
+                     claims["sub"], time.time()),
+                )
+            except sqlite3.IntegrityError as exc:
+                raise BusinessError("this supplier has already submitted a quote for the RFQ") from exc
+            self.ledger.append(
+                claims["sub"], "procurement.rfq.quote.submit", quote_id,
+                {"org": org_id, "rfq": rfq_id, "supplier": supplier_id,
+                 "currency": currency, "unit_price_minor": unit_price_minor,
+                 "minimum_order_quantity": minimum_order_quantity,
+                 "lead_time_days": lead_time_days, "valid_until": valid_until},
+            )
+        return quote_id
+
+    def rfq_detail(self, claims: dict, org_id: str, rfq_id: str) -> dict:
+        org_id = self._tenant(claims, org_id, "procurement:read")
+        rfq_id = _identifier(rfq_id, "RFQ id")
+        row = self.conn.execute(
+            """SELECT r.id,r.product_id,p.name,r.requested_quantity,r.currency,
+                      r.closing_date,r.status,r.created_by,r.created_at,
+                      r.purchase_order_id
+               FROM procurement_rfqs r
+               JOIN business_products p ON p.id=r.product_id AND p.org_id=r.org_id
+               WHERE r.id=? AND r.org_id=?""",
+            (rfq_id, org_id),
+        ).fetchone()
+        if not row:
+            raise BusinessError("unknown RFQ")
+        invitations = self.conn.execute(
+            """SELECT s.id,s.legal_name,s.qualification_status,i.invited_at
+               FROM procurement_rfq_invitations i
+               JOIN suppliers s ON s.id=i.supplier_id AND s.org_id=i.org_id
+               WHERE i.rfq_id=? AND i.org_id=? ORDER BY s.legal_name COLLATE NOCASE""",
+            (rfq_id, org_id),
+        ).fetchall()
+        quotes = self.conn.execute(
+            """SELECT q.id,q.supplier_id,s.legal_name,q.unit_price_minor,q.currency,
+                      q.minimum_order_quantity,q.lead_time_days,q.valid_until,q.notes,
+                      q.submitted_at,q.status
+               FROM procurement_rfq_quotes q
+               JOIN suppliers s ON s.id=q.supplier_id AND s.org_id=q.org_id
+               WHERE q.rfq_id=? AND q.org_id=?
+               ORDER BY q.unit_price_minor,q.lead_time_days,s.legal_name COLLATE NOCASE""",
+            (rfq_id, org_id),
+        ).fetchall()
+        quote_list = [{
+            "quote_id": q[0], "supplier_id": q[1], "supplier_name": q[2],
+            "unit_price_minor": q[3], "currency": q[4],
+            "minimum_order_quantity": q[5], "lead_time_days": q[6],
+            "valid_until": q[7], "notes": q[8], "submitted_at": q[9], "status": q[10],
+            "meets_requested_quantity": q[5] <= row[3],
+            "is_valid": q[7] >= date.today().isoformat(),
+        } for q in quotes]
+        comparable = [
+            q for q in quote_list
+            if q["currency"] == row[4] and q["meets_requested_quantity"] and q["is_valid"]
+            and next((i[2] for i in invitations if i[0] == q["supplier_id"]), None) == "approved"
+        ]
+        return {
+            "rfq_id": row[0], "product_id": row[1], "product_name": row[2],
+            "requested_quantity": row[3], "currency": row[4], "closing_date": row[5],
+            "status": row[6], "created_by": row[7], "created_at": row[8],
+            "purchase_order_id": row[9],
+            "invited_suppliers": [
+                {"supplier_id": i[0], "supplier_name": i[1],
+                 "qualification_status": i[2], "invited_at": i[3]} for i in invitations
+            ],
+            "quotes": quote_list,
+            "comparable_quote_count": len(comparable),
+            "comparison_basis": "Only currently approved invited suppliers with unexpired quotes, matching RFQ currency and minimum order quantity not exceeding requested quantity. Prices exclude unrecorded freight, tax, rebates and other landed costs.",
+        }
+
+    def award_rfq_quote(self, claims: dict, org_id: str, rfq_id: str, quote_id: str, order_id: str) -> str:
+        """Convert a selected valid quote into a draft PO; separate approval remains mandatory."""
+        org_id = self._tenant(claims, org_id, "procurement:manage")
+        rfq_id = _identifier(rfq_id, "RFQ id")
+        quote_id = _identifier(quote_id, "quote id")
+        order_id = _identifier(order_id, "purchase order id")
+        with self._transaction():
+            rfq = self.conn.execute(
+                """SELECT product_id,requested_quantity,currency,status
+                   FROM procurement_rfqs WHERE id=? AND org_id=?""",
+                (rfq_id, org_id),
+            ).fetchone()
+            if not rfq:
+                raise BusinessError("unknown RFQ")
+            if rfq[3] != "open":
+                raise BusinessError("only open RFQs can be awarded")
+            quote = self.conn.execute(
+                """SELECT q.supplier_id,q.unit_price_minor,q.currency,q.minimum_order_quantity,
+                          q.lead_time_days,q.valid_until,s.qualification_status
+                   FROM procurement_rfq_quotes q
+                   JOIN suppliers s ON s.id=q.supplier_id AND s.org_id=q.org_id
+                   JOIN procurement_rfq_invitations i
+                     ON i.rfq_id=q.rfq_id AND i.supplier_id=q.supplier_id AND i.org_id=q.org_id
+                   WHERE q.id=? AND q.rfq_id=? AND q.org_id=?""",
+                (quote_id, rfq_id, org_id),
+            ).fetchone()
+            if not quote:
+                raise BusinessError("quote not found for this RFQ")
+            if quote[6] != "approved":
+                raise BusinessError("supplier is no longer approved")
+            if quote[2] != rfq[2] or quote[3] > rfq[1]:
+                raise BusinessError("quote currency or minimum order quantity is incompatible with RFQ")
+            if quote[5] < date.today().isoformat():
+                raise BusinessError("quote has expired")
+            now = time.time()
+            self.conn.execute(
+                """INSERT INTO purchase_orders
+                   (id,org_id,supplier_id,currency,created_by,created_at,expected_delivery_date)
+                   VALUES(?,?,?,?,?,?,?)""",
+                (order_id, org_id, quote[0], quote[2], claims["sub"], now,
+                 (date.today() + timedelta(days=quote[4])).isoformat()),
+            )
+            line_id = secrets.token_hex(12)
+            self.conn.execute(
+                """INSERT INTO purchase_order_lines
+                   (id,org_id,purchase_order_id,product_id,ordered_quantity,unit_price_minor)
+                   VALUES(?,?,?,?,?,?)""",
+                (line_id, org_id, order_id, rfq[0], rfq[1], quote[1]),
+            )
+            self.conn.execute(
+                "UPDATE procurement_rfq_quotes SET status=CASE WHEN id=? THEN 'selected' ELSE 'not_selected' END WHERE rfq_id=? AND org_id=?",
+                (quote_id, rfq_id, org_id),
+            )
+            self.conn.execute(
+                "UPDATE procurement_rfqs SET status='awarded',awarded_quote_id=?,purchase_order_id=? WHERE id=? AND org_id=?",
+                (quote_id, order_id, rfq_id, org_id),
+            )
+            self.ledger.append(
+                claims["sub"], "procurement.rfq.award", rfq_id,
+                {"org": org_id, "quote": quote_id, "supplier": quote[0],
+                 "purchase_order": order_id, "purchase_order_status": "draft",
+                 "separate_approval_required": True},
+            )
+        return order_id
