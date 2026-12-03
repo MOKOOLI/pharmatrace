@@ -327,6 +327,19 @@ def supplier_intelligence(c: dict = Depends(claims)):
     """Tenant-scoped supplier scorecards based on recorded procurement evidence."""
     return business.supplier_intelligence(c, c["org"])
 
+@app.get("/business/procurement/decision-engine")
+def procurement_decision_engine(
+    window_days: int = 90,
+    lead_time_days: int = 30,
+    safety_stock_days: int = 14,
+    c: dict = Depends(claims),
+):
+    """Explainable purchase planning; never creates a purchase order."""
+    return finance.procurement_decision_engine(
+        c, c["org"], window_days, lead_time_days, safety_stock_days,
+    )
+
+
 @app.get("/business/procurement/supplier-concentration")
 def supplier_concentration(window_days: int = 365, c: dict = Depends(claims)):
     """Evidence-based product sourcing concentration and qualified alternatives."""
