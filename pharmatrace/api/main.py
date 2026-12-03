@@ -10,8 +10,8 @@ from pydantic import BaseModel, Field, constr
 
 from pharmatrace.core.business import BusinessCore, BusinessError
 from pharmatrace.core.identity import IdentityStore
-from pharmatrace.core.sales import SalesCore
 from pharmatrace.core.quality import QualityCore
+from pharmatrace.core.sales import SalesCore
 from pharmatrace.core.security import AuthError, Role, TokenSigner
 from pharmatrace.core.service import DomainError, TraceService
 
