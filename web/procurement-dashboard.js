@@ -79,17 +79,17 @@
       $("risk-expiring-units").textContent=number(products.reduce((sum,p)=>sum+Number(p.expiring_within_30_days_stock||0),0));
       $("stock-risk-updated").textContent="مبنای محاسبه: "+(data.as_of||"—");
       const body=$("stock-risk-rows");body.replaceChildren();
-      if(!products.length){const tr=el("tr");const td=el("td","empty","محصول فعالی برای تحلیل موجود نیست.");td.colSpan=7;tr.append(td);body.append(tr);return;}
+      if(!products.length){const tr=el("tr");const td=el("td","empty","محصول فعالی برای تحلیل موجود نیست.");td.colSpan=9;tr.append(td);body.append(tr);return;}
       products.forEach(p=>{
         const tr=el("tr");const signal=p.signal==="reorder"?"نیازمند سفارش":p.signal==="insufficient_demand_history"?"سابقه تقاضا ناکافی":"موجودی پوشش دارد";
         const status=el("span","pill "+(p.signal==="reorder"?"warning":"neutral"),signal);
-        [el("td","",p.product_name),el("td","",number(p.shipped_quantity)),el("td","coverage",number(p.available_stock)),el("td","",number(p.excluded_from_saleable_stock)),el("td","",number(p.expiring_within_30_days_stock)),el("td","",p.days_of_cover==null?"—":number(p.days_of_cover)),el("td","")].forEach(td=>tr.append(td));
+        [el("td","",p.product_name),el("td","",number(p.shipped_quantity)),el("td","coverage",number(p.available_stock)),el("td","",number(p.confirmed_incoming_within_planning_horizon)),el("td","coverage",number(p.projected_available_stock)),el("td","",number(p.excluded_from_saleable_stock)),el("td","",number(p.expiring_within_30_days_stock)),el("td","",p.projected_days_of_cover==null?"—":number(p.projected_days_of_cover)),el("td","")].forEach(td=>tr.append(td));
         tr.lastChild.append(status);body.append(tr);
       });
     } catch(error) {
       error.textContent=error.message;error.hidden=false;
       $("stock-risk-rows").replaceChildren();
-      const tr=el("tr");const td=el("td","empty","داده ریسک موجودی در دسترس نیست.");td.colSpan=7;tr.append(td);$("stock-risk-rows").append(tr);
+      const tr=el("tr");const td=el("td","empty","داده ریسک موجودی در دسترس نیست.");td.colSpan=9;tr.append(td);$("stock-risk-rows").append(tr);
     }
   }
   function renderDetail(id,scroll=true) {
