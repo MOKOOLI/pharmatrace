@@ -316,8 +316,9 @@ class QualityCore:
                  "batch": batch_id, "expires_at": now + ttl_seconds},
             )
         return {
-            "portal_link_id": link_id, "token": token, "expires_at": now + ttl_seconds,
-            "delivery_status": "not_sent",
+            "portal_link_id": link_id, "token": token,
+            "portal_path": "/portal/recalls#token=" + token,
+            "expires_at": now + ttl_seconds, "delivery_status": "not_sent",
             "delivery_note": "A scoped portal credential was created. No email or SMS was sent; configure and verify a delivery provider before treating this as customer notification.",
         }
 
