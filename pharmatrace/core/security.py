@@ -27,7 +27,7 @@ class Role(str, Enum):
 
 PERMISSIONS: dict[Role, set[str]] = {
     Role.REGULATOR: {"drug:approve", "audit:read", "ledger:verify", "anomaly:read", "inventory:read", "batch:manage", "batch:release"},
-    Role.MANUFACTURER: {"drug:register", "unit:create", "unit:transfer", "warehouse:manage", "catalog:manage", "batch:manage", "inventory:read", "inventory:receive", "inventory:dispatch", "inventory:adjust"},
+    Role.MANUFACTURER: {"drug:register", "unit:create", "unit:transfer", "warehouse:manage", "catalog:manage", "batch:manage", "inventory:read", "inventory:receive", "inventory:dispatch", "inventory:adjust", "org:members:manage"},
     Role.DISTRIBUTOR: {"unit:transfer", "warehouse:manage", "catalog:manage", "batch:manage", "inventory:read", "inventory:receive", "inventory:dispatch", "inventory:adjust"},
     Role.PHARMACY: {"unit:transfer", "unit:dispense", "warehouse:manage", "inventory:read", "inventory:receive", "inventory:dispatch", "inventory:adjust"},
 }
