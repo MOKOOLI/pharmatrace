@@ -4,9 +4,9 @@ from __future__ import annotations
 import secrets
 import sqlite3
 import time
+from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import date
-from collections.abc import Iterator
 
 from .business import BusinessCore, BusinessError, _identifier, _positive_quantity
 from .security import require
