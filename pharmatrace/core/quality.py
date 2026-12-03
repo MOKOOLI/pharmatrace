@@ -1,6 +1,7 @@
 """Returns, quarantine intake and batch-recall workflows for a single tenant."""
 from __future__ import annotations
 
+import hashlib
 import secrets
 import sqlite3
 import time
@@ -60,6 +61,17 @@ CREATE TABLE IF NOT EXISTS recall_customer_response_events (
 );
 CREATE INDEX IF NOT EXISTS idx_recall_response_latest
     ON recall_customer_response_events(org_id, recall_id, customer_id, batch_id, recorded_at);
+CREATE TABLE IF NOT EXISTS recall_portal_links (
+    id TEXT PRIMARY KEY, org_id TEXT NOT NULL, recall_id TEXT NOT NULL,
+    customer_id TEXT NOT NULL, batch_id TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE,
+    created_by TEXT NOT NULL, expires_at REAL NOT NULL, last_accessed_at REAL,
+    revoked_at REAL, created_at REAL NOT NULL,
+    FOREIGN KEY(recall_id, org_id) REFERENCES recall_cases(id, org_id),
+    FOREIGN KEY(customer_id, org_id) REFERENCES customers(id, org_id),
+    FOREIGN KEY(batch_id, org_id) REFERENCES batches(id, org_id)
+);
+CREATE INDEX IF NOT EXISTS idx_recall_portal_scope
+    ON recall_portal_links(org_id, recall_id, customer_id, batch_id, expires_at);
 CREATE TABLE IF NOT EXISTS customer_returns (
     id TEXT PRIMARY KEY,
     org_id TEXT NOT NULL REFERENCES organizations(id),
@@ -250,6 +262,157 @@ class QualityCore:
                 "scope_note": "Coverage measures response records against distinct customer/batch pairs in this tenant's recorded shipments. It does not prove that a notice was delivered or that reported stock dispositions were independently verified.",
             },
         }
+
+    def create_recall_portal_link(
+        self, claims: dict, org_id: str, recall_id: str, customer_id: str,
+        batch_id: str, ttl_seconds: int = 72 * 3600,
+    ) -> dict:
+        org_id = self._tenant(claims, org_id, "recall:manage")
+        recall_id = _identifier(recall_id, "recall id")
+        customer_id = _identifier(customer_id, "customer id")
+        batch_id = _identifier(batch_id, "batch id")
+        if isinstance(ttl_seconds, bool) or not isinstance(ttl_seconds, int) or not 300 <= ttl_seconds <= 7 * 86400:
+            raise BusinessError("portal link lifetime must be between 5 minutes and 7 days")
+        shipped = self.conn.execute(
+            """SELECT COALESCE(SUM(sfl.quantity),0)
+               FROM recall_batches rb
+               JOIN sales_fulfillment_lines sfl ON sfl.batch_id=rb.batch_id AND sfl.org_id=rb.org_id
+               JOIN sales_fulfillments sf ON sf.id=sfl.fulfillment_id AND sf.org_id=sfl.org_id
+               JOIN sales_orders so ON so.id=sf.sales_order_id AND so.org_id=sf.org_id
+               JOIN customers c ON c.id=so.customer_id AND c.org_id=so.org_id
+               WHERE rb.recall_id=? AND rb.org_id=? AND rb.batch_id=?
+                 AND so.customer_id=? AND c.active=1""",
+            (recall_id, org_id, batch_id, customer_id),
+        ).fetchone()[0]
+        if shipped <= 0:
+            raise BusinessError("portal access requires a customer with a recorded shipment of this recalled batch")
+        recall = self.conn.execute(
+            "SELECT status FROM recall_cases WHERE id=? AND org_id=?",
+            (recall_id, org_id),
+        ).fetchone()
+        if not recall or recall[0] == "closed":
+            raise BusinessError("an open or contained recall is required for portal access")
+        token = secrets.token_urlsafe(32)
+        now = time.time()
+        link_id = secrets.token_hex(16)
+        with self._transaction():
+            self.conn.execute(
+                """UPDATE recall_portal_links SET revoked_at=?
+                   WHERE org_id=? AND recall_id=? AND customer_id=? AND batch_id=?
+                     AND revoked_at IS NULL""",
+                (now, org_id, recall_id, customer_id, batch_id),
+            )
+            self.conn.execute(
+                """INSERT INTO recall_portal_links
+                   (id,org_id,recall_id,customer_id,batch_id,token_hash,
+                    created_by,expires_at,created_at)
+                   VALUES(?,?,?,?,?,?,?,?,?)""",
+                (link_id, org_id, recall_id, customer_id, batch_id,
+                 hashlib.sha256(token.encode()).hexdigest(), claims["sub"], now + ttl_seconds, now),
+            )
+            self.ledger.append(
+                claims["sub"], "quality.recall.portal_link.create", link_id,
+                {"org": org_id, "recall": recall_id, "customer": customer_id,
+                 "batch": batch_id, "expires_at": now + ttl_seconds},
+            )
+        return {
+            "portal_link_id": link_id, "token": token, "expires_at": now + ttl_seconds,
+            "delivery_status": "not_sent",
+            "delivery_note": "A scoped portal credential was created. No email or SMS was sent; configure and verify a delivery provider before treating this as customer notification.",
+        }
+
+    def revoke_recall_portal_link(self, claims: dict, org_id: str, link_id: str) -> None:
+        org_id = self._tenant(claims, org_id, "recall:manage")
+        link_id = _identifier(link_id, "portal link id")
+        with self._transaction():
+            cur = self.conn.execute(
+                """UPDATE recall_portal_links SET revoked_at=?
+                   WHERE id=? AND org_id=? AND revoked_at IS NULL""",
+                (time.time(), link_id, org_id),
+            )
+            if cur.rowcount != 1:
+                raise BusinessError("active portal link not found")
+            self.ledger.append(claims["sub"], "quality.recall.portal_link.revoke", link_id, {"org": org_id})
+
+    def _resolve_recall_portal_link(self, token: str) -> dict:
+        if not isinstance(token, str) or not 32 <= len(token) <= 128:
+            raise BusinessError("invalid or expired recall portal access")
+        token_hash = hashlib.sha256(token.encode()).hexdigest()
+        row = self.conn.execute(
+            """SELECT id,org_id,recall_id,customer_id,batch_id,expires_at,revoked_at
+               FROM recall_portal_links WHERE token_hash=?""",
+            (token_hash,),
+        ).fetchone()
+        if not row or row[5] <= time.time() or row[6] is not None:
+            raise BusinessError("invalid or expired recall portal access")
+        status = self.conn.execute(
+            "SELECT status FROM recall_cases WHERE id=? AND org_id=?", (row[2], row[1])
+        ).fetchone()
+        if not status or status[0] == "closed":
+            raise BusinessError("recall portal access is no longer active")
+        return {"id": row[0], "org_id": row[1], "recall_id": row[2],
+                "customer_id": row[3], "batch_id": row[4], "expires_at": row[5]}
+
+    def recall_portal_summary(self, token: str) -> dict:
+        link = self._resolve_recall_portal_link(token)
+        row = self.conn.execute(
+            """SELECT r.id,r.reason,r.severity,r.status,r.created_at,
+                      c.legal_name,b.lot,b.expiry,p.name,COALESCE(SUM(sfl.quantity),0)
+               FROM recall_cases r
+               JOIN customers c ON c.id=? AND c.org_id=r.org_id
+               JOIN batches b ON b.id=? AND b.org_id=r.org_id
+               JOIN business_products p ON p.id=b.product_id AND p.org_id=b.org_id
+               JOIN recall_batches rb ON rb.recall_id=r.id AND rb.org_id=r.org_id AND rb.batch_id=b.id
+               LEFT JOIN sales_fulfillment_lines sfl ON sfl.batch_id=b.id AND sfl.org_id=b.org_id
+               LEFT JOIN sales_fulfillments sf ON sf.id=sfl.fulfillment_id AND sf.org_id=sfl.org_id
+               LEFT JOIN sales_orders so ON so.id=sf.sales_order_id AND so.org_id=sf.org_id AND so.customer_id=c.id
+               WHERE r.id=? AND r.org_id=?
+               GROUP BY r.id,c.id,b.id,p.id""",
+            (link["customer_id"], link["batch_id"], link["recall_id"], link["org_id"]),
+        ).fetchone()
+        if not row or row[9] <= 0:
+            raise BusinessError("recall portal scope is no longer valid")
+        self.conn.execute(
+            "UPDATE recall_portal_links SET last_accessed_at=? WHERE id=? AND revoked_at IS NULL",
+            (time.time(), link["id"]),
+        )
+        return {
+            "recall_id": row[0], "reason": row[1], "severity": row[2], "status": row[3],
+            "created_at": row[4], "customer_name": row[5], "lot": row[6],
+            "expiry": row[7], "product_name": row[8],
+            "quantity_shipped_in_recorded_fulfilments": row[9],
+            "response_options": ["acknowledged", "unable_to_contact", "no_stock",
+                                 "quarantined", "return_initiated", "reported_destroyed"],
+            "scope_note": "This page exposes only this recall and this customer/batch pair. Shipment quantity is based on the recall owner's recorded fulfilments. It is not proof of delivery or current physical stock.",
+            "expires_at": link["expires_at"],
+        }
+
+    def submit_recall_portal_response(
+        self, token: str, response_status: str, quantity_on_hand: int = 0,
+        quantity_quarantined: int = 0, quantity_return_initiated: int = 0,
+        quantity_reported_destroyed: int = 0, evidence_reference: str | None = None,
+        notes: str = "", idempotency_key: str = "",
+    ) -> dict:
+        link = self._resolve_recall_portal_link(token)
+        org = self.conn.execute(
+            "SELECT kind,status FROM organizations WHERE id=?", (link["org_id"],)
+        ).fetchone()
+        if not org or org[1] != "active":
+            raise BusinessError("recall portal organization is not active")
+        portal_claims = {
+            "sub": "recall-portal:" + link["id"], "org": link["org_id"],
+            "role": "manufacturer" if org[0] == "manufacturer" else "distributor",
+        }
+        response_id = self.record_customer_recall_response(
+            portal_claims, link["org_id"], link["recall_id"], link["customer_id"],
+            link["batch_id"], response_status, quantity_on_hand, quantity_quarantined,
+            quantity_return_initiated, quantity_reported_destroyed,
+            evidence_reference, notes, idempotency_key,
+        )
+        self.ledger.append(portal_claims["sub"], "quality.recall.portal_response.submit",
+                           response_id, {"org": link["org_id"], "recall": link["recall_id"],
+                                         "customer": link["customer_id"], "batch": link["batch_id"]})
+        return {"response_id": response_id, "recorded": True}
 
     def record_customer_recall_response(
         self, claims: dict, org_id: str, recall_id: str, customer_id: str,
