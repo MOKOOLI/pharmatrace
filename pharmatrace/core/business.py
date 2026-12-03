@@ -950,3 +950,80 @@ class BusinessCore:
             },
             "scope": "organization",
         }
+
+    def supplier_concentration_risk(self, claims: dict, org_id: str, window_days: int = 365) -> dict:
+        """Show product sourcing concentration from recent, qualified supplier orders."""
+        org_id = self._tenant(claims, org_id, "procurement:read")
+        if isinstance(window_days, bool) or not isinstance(window_days, int) or not 30 <= window_days <= 730:
+            raise BusinessError("window_days must be between 30 and 730")
+        cutoff = time.time() - window_days * 86400
+        rows = self.conn.execute(
+            """SELECT pol.product_id,p.name,po.supplier_id,s.legal_name,
+                      SUM(pol.ordered_quantity),SUM(pol.received_quantity)
+               FROM purchase_order_lines pol
+               JOIN purchase_orders po
+                 ON po.id=pol.purchase_order_id AND po.org_id=pol.org_id
+               JOIN suppliers s ON s.id=po.supplier_id AND s.org_id=po.org_id
+               JOIN business_products p ON p.id=pol.product_id AND p.org_id=pol.org_id
+               WHERE po.org_id=? AND po.created_at>=?
+                 AND po.status IN ('approved','partially_received','received')
+                 AND s.qualification_status='approved'
+               GROUP BY pol.product_id,p.name,po.supplier_id,s.legal_name
+               ORDER BY p.name COLLATE NOCASE,s.legal_name COLLATE NOCASE""",
+            (org_id, cutoff),
+        ).fetchall()
+        products = {}
+        for product_id, product_name, supplier_id, supplier_name, ordered, received in rows:
+            item = products.setdefault(product_id, {
+                "product_id": product_id, "product_name": product_name, "suppliers": []
+            })
+            item["suppliers"].append({
+                "supplier_id": supplier_id, "supplier_name": supplier_name,
+                "ordered_units": ordered or 0, "received_units": received or 0,
+            })
+        output = []
+        for item in products.values():
+            ranked = sorted(item["suppliers"], key=lambda s: (-s["ordered_units"], s["supplier_name"].casefold()))
+            total_units = sum(s["ordered_units"] for s in ranked)
+            top = ranked[0] if ranked else None
+            share = round(top["ordered_units"] * 100 / total_units, 1) if top and total_units else None
+            count = len(ranked)
+            if count <= 1:
+                risk = "single_source"
+            elif share is not None and share >= 80:
+                risk = "high_concentration"
+            elif share is not None and share >= 60:
+                risk = "moderate_concentration"
+            else:
+                risk = "diversified"
+            item.update({
+                "qualified_supplier_count_with_recent_order_history": count,
+                "ordered_units_in_window": total_units,
+                "leading_supplier_id": top["supplier_id"] if top else None,
+                "leading_supplier_name": top["supplier_name"] if top else None,
+                "leading_supplier_share_percent": share,
+                "risk_level": risk,
+                "alternative_suppliers_with_recent_order_history": [
+                    {"supplier_id": s["supplier_id"], "supplier_name": s["supplier_name"]}
+                    for s in ranked[1:]
+                ],
+                "suppliers": ranked,
+                "evidence_window_days": window_days,
+            })
+            output.append(item)
+        output.sort(key=lambda p: (
+            0 if p["risk_level"] == "single_source" else
+            1 if p["risk_level"] == "high_concentration" else
+            2 if p["risk_level"] == "moderate_concentration" else 3,
+            -(p["leading_supplier_share_percent"] or 0), p["product_name"].casefold()
+        ))
+        return {
+            "as_of_epoch": int(time.time()),
+            "window_days": window_days,
+            "products_analyzed": len(output),
+            "single_source_products": sum(p["risk_level"] == "single_source" for p in output),
+            "high_concentration_products": sum(p["risk_level"] == "high_concentration" for p in output),
+            "products": output,
+            "methodology": "Concentration is based on ordered units from approved suppliers with non-draft, non-cancelled purchase orders created within the selected window. Alternative suppliers are shown only when qualification is approved and recent purchase-order history exists. This is a sourcing exposure indicator, not proof of capacity, availability, or product equivalence.",
+            "scope": "organization",
+        }
