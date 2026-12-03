@@ -10,8 +10,8 @@ import hashlib
 import secrets
 import sqlite3
 import time
-from contextlib import contextmanager
 from collections.abc import Iterator
+from contextlib import contextmanager
 
 from .security import AuthError, Role, TokenSigner, hash_password, require, verify_password
 
@@ -185,8 +185,10 @@ class IdentityStore:
             ).fetchone()
             if user:
                 user_id, active = user
-                if not active:
-                    raise AuthError("user account is disabled")
+                if not active or not verify_password(password, self.conn.execute(
+                    "SELECT password_hash FROM identity_users WHERE id=?", (user_id,)
+                ).fetchone()[0]):
+                    raise AuthError("invalid credentials")
             else:
                 user_id = secrets.token_hex(16)
                 self.conn.execute(
@@ -219,6 +221,22 @@ class IdentityStore:
         if not row or not row[2] or row[4] != "active" or not verify_password(password, row[1]):
             raise AuthError("invalid credentials")
         return self.signer.issue(row[0], Role(row[3]), org_id)
+
+    def validate_claims(self, claims: dict) -> dict:
+        """Reject tokens whose user, membership, or organization was disabled."""
+        row = self.conn.execute(
+            """SELECT u.active,m.active,o.status,m.role
+               FROM identity_users u
+               JOIN organization_memberships m ON m.user_id=u.id
+               JOIN organizations o ON o.id=m.org_id
+               WHERE u.id=? AND m.org_id=?""",
+            (claims.get("sub"), claims.get("org")),
+        ).fetchone()
+        if not row or not row[0] or not row[1] or row[2] != "active":
+            raise AuthError("account or organization membership is inactive")
+        if row[3] != claims.get("role"):
+            raise AuthError("token role no longer matches organization membership")
+        return claims
 
     def deactivate_membership(self, claims: dict, user_id: str) -> None:
         """Disable a member without deleting the audit-relevant identity record."""
