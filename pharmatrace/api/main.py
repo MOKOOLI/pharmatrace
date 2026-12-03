@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from dataclasses import asdict
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field, constr
 
 from pharmatrace.core.business import BusinessCore, BusinessError
@@ -44,13 +45,18 @@ async def _business(_: Request, exc: BusinessError):
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
     resp = await call_next(request)
+    csp = "default-src 'none'; frame-ancestors 'none'"
+    if request.url.path == "/portal/recalls":
+        csp = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
     resp.headers.update({
         "X-Content-Type-Options": "nosniff",
         "X-Frame-Options": "DENY",
         "Referrer-Policy": "no-referrer",
-        "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+        "Content-Security-Policy": csp,
         "Strict-Transport-Security": "max-age=63072000; includeSubDomains",
     })
+    if request.url.path == "/portal/recalls":
+        resp.headers["Cache-Control"] = "no-store"
     return resp
 
 
@@ -315,6 +321,24 @@ def create_recall_portal_link(
 def revoke_recall_portal_link(link_id: str, c: dict = Depends(claims)):
     quality.revoke_recall_portal_link(c, c["org"], link_id)
     return {"revoked": True}
+
+
+_PORTAL_ASSETS = Path(__file__).resolve().parents[2] / "web"
+
+
+@app.get("/portal/recalls", include_in_schema=False)
+def recall_portal_page():
+    return FileResponse(_PORTAL_ASSETS / "recall-portal.html", media_type="text/html")
+
+
+@app.get("/portal/recalls/app.js", include_in_schema=False)
+def recall_portal_script():
+    return FileResponse(_PORTAL_ASSETS / "recall-portal.js", media_type="application/javascript")
+
+
+@app.get("/portal/recalls/app.css", include_in_schema=False)
+def recall_portal_styles():
+    return FileResponse(_PORTAL_ASSETS / "recall-portal.css", media_type="text/css")
 
 
 @app.post("/portal/recalls/access")
