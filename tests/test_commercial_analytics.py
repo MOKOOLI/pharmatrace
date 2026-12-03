@@ -171,5 +171,61 @@ class TestCommercialAnalytics(unittest.TestCase):
             self.finance.profitability_report(outsider, "DIST-AN")
 
 
+    def test_supplier_intelligence_uses_recorded_procurement_evidence(self):
+        report = self.inventory.supplier_intelligence(self.actor, "DIST-AN")
+        self.assertEqual(report["totals"]["supplier_count"], 1)
+        supplier = report["suppliers"][0]
+        self.assertEqual(supplier["supplier_id"], "SUP-AN")
+        self.assertEqual(supplier["purchase_order_count"], 2)
+        self.assertEqual(supplier["ordered_units"], 10)
+        self.assertEqual(supplier["received_units"], 10)
+        self.assertEqual(supplier["unit_receipt_completion_percent"], 100.0)
+        self.assertTrue(supplier["evidence_coverage"]["delivery_timeliness"].startswith("not_available"))
+        self.assertTrue(supplier["evidence_coverage"]["supplier_quality_rejection_rate"].startswith("not_available"))
+        self.assertEqual(
+            supplier["receipt_batch_status_snapshot"]["released"]["received_quantity"], 10
+        )
+        self.assertEqual(report["scope"], "organization")
+
+    def test_supplier_price_benchmarks_match_product_and_currency_only(self):
+        self.inventory.register_supplier(
+            self.actor, "DIST-AN", "SUP-PEER", "Peer supplier"
+        )
+        self.inventory.qualify_supplier(
+            self.quality, "DIST-AN", "SUP-PEER", "approved"
+        )
+        self.inventory.create_purchase_order(
+            self.actor, "DIST-AN", "PO-PEER-EUR", "SUP-PEER",
+            [{"product_id": "PROD-AN", "quantity": 10, "unit_price_minor": 200}],
+            "EUR",
+        )
+        self.inventory.approve_purchase_order(
+            self.approver, "DIST-AN", "PO-PEER-EUR"
+        )
+        self.inventory.create_purchase_order(
+            self.actor, "DIST-AN", "PO-PEER-USD", "SUP-PEER",
+            [{"product_id": "PROD-AN", "quantity": 10, "unit_price_minor": 300}],
+            "USD",
+        )
+        self.inventory.approve_purchase_order(
+            self.approver, "DIST-AN", "PO-PEER-USD"
+        )
+        report = self.inventory.supplier_intelligence(self.actor, "DIST-AN")
+        own = next(item for item in report["suppliers"] if item["supplier_id"] == "SUP-AN")
+        comparison = own["same_product_currency_price_comparisons"]
+        self.assertEqual(len(comparison), 1)
+        self.assertEqual(comparison[0]["currency"], "EUR")
+        self.assertEqual(comparison[0]["supplier_weighted_unit_price_minor"], 125.0)
+        self.assertEqual(comparison[0]["peer_weighted_unit_price_minor"], 200.0)
+        self.assertEqual(comparison[0]["delta_vs_peers_percent"], -37.5)
+
+    def test_supplier_intelligence_is_tenant_scoped_and_read_permissioned(self):
+        outsider = claims(Role.DISTRIBUTOR, "OTHER-AN", "outsider")
+        with self.assertRaises(AuthError):
+            self.inventory.supplier_intelligence(outsider, "DIST-AN")
+        with self.assertRaises(AuthError):
+            self.inventory.supplier_intelligence(self.quality, "DIST-AN")
+
+
 if __name__ == "__main__":
     unittest.main()
