@@ -227,10 +227,13 @@ class SalesCore:
         idempotency_key = _identifier(idempotency_key, "idempotency key")
         with self._transaction():
             prior = self.conn.execute(
-                "SELECT id FROM sales_fulfillments WHERE org_id=? AND idempotency_key=?",
+                """SELECT id,sales_order_id,warehouse_id FROM sales_fulfillments
+                   WHERE org_id=? AND idempotency_key=?""",
                 (org_id, idempotency_key),
             ).fetchone()
             if prior:
+                if (prior[1], prior[2]) != (order_id, warehouse_id):
+                    raise BusinessError("idempotency key was already used for a different fulfilment")
                 return prior[0]
             order = self.conn.execute(
                 "SELECT status FROM sales_orders WHERE id=? AND org_id=?", (order_id, org_id)
