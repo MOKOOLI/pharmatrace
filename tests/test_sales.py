@@ -58,6 +58,27 @@ class TestSalesCore(unittest.TestCase):
             [("BATCH-S1", 4), ("BATCH-S2", 3)],
         )
 
+    def test_duplicate_product_lines_share_one_fefo_stock_pool(self):
+        self.sales.register_customer(self.actor, "DIST-SALES", "CUST-SPLIT", "Split Order Pharmacy")
+        self.sales.create_sales_order(
+            self.actor, "DIST-SALES", "SO-SPLIT", "CUST-SPLIT",
+            [
+                {"product_id": "PROD-S", "quantity": 3, "unit_price_minor": 300},
+                {"product_id": "PROD-S", "quantity": 3, "unit_price_minor": 310},
+            ],
+        )
+        approver = claims(Role.DISTRIBUTOR, "DIST-SALES", "split-approver")
+        self.sales.approve_sales_order(approver, "DIST-SALES", "SO-SPLIT")
+        self.sales.fulfill_sales_order(
+            self.actor, "DIST-SALES", "SO-SPLIT", "WH-S", "sales-split-idem"
+        )
+        order = self.sales.sales_order(self.actor, "DIST-SALES", "SO-SPLIT")
+        self.assertEqual(sum(line["fulfilled_quantity"] for line in order["lines"]), 6)
+        self.assertEqual(
+            sum(line["quantity"] for line in order["fulfillments"] if line["batch_id"] == "BATCH-S1"),
+            4,
+        )
+
     def test_insufficient_stock_rolls_back_all_dispatches(self):
         self._approved_order("SO-S2", 20)
         before = self.trace.conn.execute("SELECT COUNT(*) FROM inventory_movements").fetchone()[0]
