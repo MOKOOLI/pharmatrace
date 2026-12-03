@@ -80,6 +80,20 @@ CREATE TABLE IF NOT EXISTS sales_fulfillment_lines (
 CREATE INDEX IF NOT EXISTS idx_sales_orders_customer ON sales_orders(org_id, customer_id, status);
 CREATE INDEX IF NOT EXISTS idx_sales_lines_order ON sales_order_lines(org_id, sales_order_id);
 CREATE INDEX IF NOT EXISTS idx_sales_fulfillments_order ON sales_fulfillments(org_id, sales_order_id, fulfilled_at);
+CREATE TABLE IF NOT EXISTS sales_fulfillment_cost_allocations (
+    id TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL,
+    fulfillment_line_id TEXT NOT NULL,
+    cost_layer_id TEXT,
+    quantity INTEGER NOT NULL CHECK (quantity > 0),
+    unit_cost_minor INTEGER,
+    currency TEXT,
+    allocated_at REAL NOT NULL,
+    FOREIGN KEY(cost_layer_id, org_id) REFERENCES inventory_cost_layers(id, org_id)
+);
+CREATE INDEX IF NOT EXISTS idx_cost_allocations_line
+    ON sales_fulfillment_cost_allocations(org_id, fulfillment_line_id);
+
 """
 
 
