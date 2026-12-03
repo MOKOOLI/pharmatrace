@@ -464,7 +464,7 @@ class BusinessCore:
             return receipt_id
 
     def purchase_order(self, claims: dict, org_id: str, order_id: str) -> dict:
-        org_id = self._tenant(claims, org_id, "procurement:manage")
+        org_id = self._tenant(claims, org_id, "procurement:read")
         order_id = _identifier(order_id, "purchase order id")
         order = self.conn.execute(
             """SELECT id,supplier_id,status,currency,created_by,approved_by,created_at,approved_at,expected_delivery_date
