@@ -189,6 +189,12 @@ class TestCommercialAnalytics(unittest.TestCase):
             self.finance.profitability_report(outsider, "DIST-AN")
 
 
+    def test_procurement_stock_risk_requires_procurement_read_permission(self):
+        with self.assertRaises(AuthError):
+            self.finance.replenishment_report(
+                self.quality, "DIST-AN", permission="procurement:read"
+            )
+
     def test_supplier_intelligence_uses_recorded_procurement_evidence(self):
         report = self.inventory.supplier_intelligence(self.actor, "DIST-AN")
         self.assertEqual(report["totals"]["supplier_count"], 1)
