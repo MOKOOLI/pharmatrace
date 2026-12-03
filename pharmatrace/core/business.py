@@ -9,9 +9,9 @@ from __future__ import annotations
 
 import sqlite3
 import time
+from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import date
-from collections.abc import Iterator
 
 from .identifiers import is_valid_gtin
 from .security import AuthError, require
@@ -206,7 +206,7 @@ class BusinessCore:
                          manufacturer_name: str | None = None) -> None:
         org_id = self._tenant(claims, org_id, "catalog:manage")
         product_id = _identifier(product_id, "product id")
-        if not isinstance(gtin, str) or not re.fullmatch(r"\d{8}|\d{12}|\d{13}|\d{14}", gtin):
+        if not isinstance(gtin, str) or not is_valid_gtin(gtin):
             raise BusinessError("GTIN must contain 8, 12, 13 or 14 digits")
         if not isinstance(name, str) or not name.strip() or len(name.strip()) > 200:
             raise BusinessError("product name is required (max 200 characters)")
