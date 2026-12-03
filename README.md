@@ -34,6 +34,10 @@ Portal access APIs:
 - `POST /portal/recalls/respond` — submit a customer response.
 - `POST /business/recall-portal-links/{link_id}/revoke` — revoke access.
 
+- `GET /business/recalls/{recall_id}/export.csv` — download a tenant-scoped reconciliation CSV with affected shipments and each customer's latest recorded response.
+
+The CSV is intended for operational reconciliation and follow-up. It uses spreadsheet-formula escaping for untrusted text fields and is returned with `Cache-Control: no-store`. It contains recorded shipment quantities and customer-reported statuses, not proof of physical delivery, destruction, or regulatory closure.
+
 The portal is included in the Docker image. Link creation currently returns `delivery_status=not_sent`: no email/SMS provider is configured or invoked. The credential must be delivered through an approved secure channel. It is not identity proofing, proof of delivery, or independent verification of customer-reported stock disposition. See [the recall workflow guide](docs/RETURNS_RECALL_WORKFLOW.md) for security and operational boundaries.
 
 ## 🏗 Architecture
