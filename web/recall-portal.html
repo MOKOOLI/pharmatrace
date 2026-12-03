@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>PharmaTrace | Recall Response Portal</title>
+  <link rel="stylesheet" href="/portal/recalls/app.css">
+  <script src="/portal/recalls/app.js" defer></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <a class="brand" href="/"><span class="brand-mark">P</span><span>PHARMATRACE<small>TRUSTED SUPPLY INTELLIGENCE</small></span></a>
+      <button class="lang" id="languageToggle" type="button">فارسی</button>
+    </header>
+    <section class="hero">
+      <div class="eyebrow"><span class="pulse"></span><span data-i18n="eyebrow">SECURE CUSTOMER WORKSPACE</span></div>
+      <h1 data-i18n="title">Medicine recall response</h1>
+      <p data-i18n="subtitle">Review the affected batch and securely report the status at your location.</p>
+    </section>
+    <section id="loading" class="panel loading"><span class="spinner"></span><span data-i18n="loading">Validating your secure access…</span></section>
+    <section id="error" class="panel error hidden" role="alert"></section>
+    <section id="workspace" class="hidden">
+      <div class="notice"><span class="notice-icon">!</span><p data-i18n="scopeNotice">This secure link is limited to one recall and one batch. Do not forward it. It does not provide access to your account or other orders.</p></div>
+      <article class="panel product-panel">
+        <div class="panel-head"><div><span class="eyebrow" data-i18n="affectedProduct">AFFECTED PRODUCT</span><h2 id="productName">—</h2></div><span id="severity" class="severity">—</span></div>
+        <div class="facts">
+          <div><small data-i18n="lot">Batch / Lot</small><strong id="lot">—</strong></div>
+          <div><small data-i18n="expiry">Expiry</small><strong id="expiry">—</strong></div>
+          <div><small data-i18n="customer">Recipient</small><strong id="customer">—</strong></div>
+          <div><small data-i18n="shipped">Recorded units shipped</small><strong id="shipped">—</strong></div>
+        </div>
+        <div class="reason"><small data-i18n="reason">Recall reason</small><p id="reason">—</p></div>
+      </article>
+      <form id="responseForm" class="panel form-panel">
+        <div class="form-title"><div><span class="eyebrow" data-i18n="responseLabel">CUSTOMER RESPONSE</span><h2 data-i18n="responseTitle">Report your current status</h2></div><span class="step">01 / 01</span></div>
+        <label for="status" data-i18n="statusLabel">Response / disposition</label>
+        <select id="status" required>
+          <option value="acknowledged" data-i18n="acknowledged">Acknowledged — reviewing the notice</option>
+          <option value="no_stock" data-i18n="no_stock">No remaining stock at this location</option>
+          <option value="quarantined" data-i18n="quarantined">Remaining units quarantined</option>
+          <option value="return_initiated" data-i18n="return_initiated">Return process initiated</option>
+          <option value="reported_destroyed" data-i18n="reported_destroyed">Units reported destroyed</option>
+        </select>
+        <div id="quantityFields" class="quantity-grid">
+          <div class="field"><label for="onHand" data-i18n="onHand">Units still at this location</label><input id="onHand" type="number" min="0" max="1000000" step="1" value="0" inputmode="numeric"></div>
+          <div class="field" id="quarantineField"><label for="quarantined" data-i18n="quarantinedQty">Of those, units quarantined</label><input id="quarantined" type="number" min="0" max="1000000" step="1" value="0" inputmode="numeric"></div>
+          <div class="field hidden" id="returnField"><label for="returnQty" data-i18n="returnQty">Units with return initiated</label><input id="returnQty" type="number" min="0" max="1000000" step="1" value="0" inputmode="numeric"></div>
+          <div class="field hidden" id="destroyField"><label for="destroyQty" data-i18n="destroyQty">Units reported destroyed</label><input id="destroyQty" type="number" min="0" max="1000000" step="1" value="0" inputmode="numeric"></div>
+        </div>
+        <div class="field"><label for="evidence" data-i18n="evidence">Evidence reference <span class="muted" data-i18n="optionalWhenNoQty">(required when quantities are entered)</span></label><input id="evidence" type="text" maxlength="160" placeholder="e.g. internal quarantine record ID"></div>
+        <div class="field"><label for="notes" data-i18n="notes">Additional notes <span class="muted" data-i18n="optional">(optional)</span></label><textarea id="notes" rows="3" maxlength="1000" placeholder="Do not include patient-identifiable information."></textarea></div>
+        <div class="notice subtle"><span class="notice-icon">i</span><p data-i18n="quantityNote">Enter on-hand units excluding units already returned or destroyed. Quarantined units are a subset of on-hand units. Figures are customer-reported and may be subject to verification.</p></div>
+        <button id="submitButton" class="primary" type="submit"><span data-i18n="submit">Submit response securely</span><span aria-hidden="true">→</span></button>
+        <p id="formError" class="form-error hidden" role="alert"></p>
+        <p id="success" class="success hidden" role="status"></p>
+      </form>
+      <footer class="footnote"><span data-i18n="privacy">Secure, scoped access · No account sign-in required</span><span data-i18n="audit">Your submission is recorded in the recall audit history.</span></footer>
+    </section>
+    <footer class="global-foot">PHARMATRACE <span>·</span> <span data-i18n="footer">A traceability workspace. Not a substitute for regulatory instructions.</span></footer>
+  </main>
+</body>
+</html>
