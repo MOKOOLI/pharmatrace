@@ -141,3 +141,10 @@ MIT
 - The recall register supports search and status/severity filters, per-recall response coverage and outstanding customer/batch counts, detail inspection, and CSV reconciliation download.
 - Dashboard page assets use a restrictive same-origin Content Security Policy and `Cache-Control: no-store`. The dashboard API remains tenant-scoped and requires `recall:read`.
 - The dashboard summarizes up to 200 recent recall records. Customer-reported quarantine, returns and destruction are not independently verified evidence of physical disposition or regulatory closure.
+
+
+### Supplier & Procurement Intelligence
+- `GET /business/procurement/supplier-intelligence` returns an organization-scoped supplier register with qualification status, purchase-order status counts, ordered/received/outstanding units, receipt batch-status snapshots and same-product/same-currency weighted purchase-price comparisons.
+- The endpoint requires the read-only `procurement:read` permission. It does not expose another organization's supplier or procurement data.
+- No delivery-timeliness score is fabricated: purchase orders do not currently capture promised/due dates. No supplier rejection rate is fabricated: receipt-level quality disposition history is not yet available. Batch status is shown only as a current snapshot, not as a supplier quality verdict.
+- Price benchmarks compare quantity-weighted PO line prices only for the same product and currency. No FX conversion or opaque composite supplier score is inferred.
