@@ -112,6 +112,29 @@ class PurchaseOrderIn(BaseModel):
     currency: str = 'EUR'
     expected_delivery_date: constr(pattern=r"^\d{4}-\d{2}-\d{2}$") | None = None
 
+class ProcurementRFQIn(BaseModel):
+    rfq_id: Str
+    product_id: Str
+    requested_quantity: int = Field(ge=1, le=1_000_000)
+    currency: str = "EUR"
+    closing_date: constr(pattern=r"^\\d{4}-\\d{2}-\\d{2}$")
+    supplier_ids: list[Str] = Field(min_length=1, max_length=100)
+
+
+class ProcurementRFQQuoteIn(BaseModel):
+    unit_price_minor: int = Field(ge=0, le=1_000_000_000_000)
+    currency: str = "EUR"
+    minimum_order_quantity: int = Field(ge=1, le=1_000_000)
+    lead_time_days: int = Field(ge=1, le=730)
+    valid_until: constr(pattern=r"^\\d{4}-\\d{2}-\\d{2}$")
+    notes: constr(max_length=1000) = ""
+
+
+class ProcurementRFQAwardIn(BaseModel):
+    quote_id: Str
+    order_id: Str
+
+
 class GoodsReceiptIn(BaseModel):
     warehouse_id: Str
     batch_id: Str
@@ -306,6 +329,38 @@ def receive_purchase_order_line(order_id: str, line_id: str, body: GoodsReceiptI
         body.lot, body.expiry, body.quantity, body.idempotency_key,
     )
     return {"receipt_id": receipt_id}
+
+
+@app.post("/business/procurement/rfqs", status_code=201)
+def create_procurement_rfq(body: ProcurementRFQIn, c: dict = Depends(claims)):
+    business.create_rfq(
+        c, c["org"], body.rfq_id, body.product_id, body.requested_quantity,
+        body.currency, body.closing_date, body.supplier_ids,
+    )
+    return {"ok": True, "rfq_id": body.rfq_id}
+
+
+@app.get("/business/procurement/rfqs/{rfq_id}")
+def get_procurement_rfq(rfq_id: str, c: dict = Depends(claims)):
+    return business.rfq_detail(c, c["org"], rfq_id)
+
+
+@app.post("/business/procurement/rfqs/{rfq_id}/quotes/{supplier_id}", status_code=201)
+def submit_procurement_rfq_quote(
+    rfq_id: str, supplier_id: str, body: ProcurementRFQQuoteIn,
+    c: dict = Depends(claims),
+):
+    quote_id = business.submit_rfq_quote(
+        c, c["org"], rfq_id, supplier_id, body.unit_price_minor, body.currency,
+        body.minimum_order_quantity, body.lead_time_days, body.valid_until, body.notes,
+    )
+    return {"quote_id": quote_id, "recording_mode": "internal_staff_entry"}
+
+
+@app.post("/business/procurement/rfqs/{rfq_id}/award", status_code=201)
+def award_procurement_rfq(rfq_id: str, body: ProcurementRFQAwardIn, c: dict = Depends(claims)):
+    order_id = business.award_rfq_quote(c, c["org"], rfq_id, body.quote_id, body.order_id)
+    return {"purchase_order_id": order_id, "purchase_order_status": "draft", "approval_required": True}
 
 
 @app.get("/business/procurement/stock-risk")
