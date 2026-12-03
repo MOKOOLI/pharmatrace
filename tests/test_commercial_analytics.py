@@ -335,6 +335,38 @@ class TestCommercialAnalytics(unittest.TestCase):
         self.assertEqual(comparison[0]["peer_weighted_unit_price_minor"], 200.0)
         self.assertEqual(comparison[0]["delta_vs_peers_percent"], -37.5)
 
+    def test_supplier_concentration_identifies_single_source_and_qualified_alternatives(self):
+        report = self.inventory.supplier_concentration_risk(self.actor, "DIST-AN")
+        product = report["products"][0]
+        self.assertEqual(product["product_id"], "PROD-AN")
+        self.assertEqual(product["risk_level"], "single_source")
+        self.assertEqual(product["qualified_supplier_count_with_recent_order_history"], 1)
+        self.assertEqual(product["leading_supplier_share_percent"], 100.0)
+        self.assertEqual(product["alternative_suppliers_with_recent_order_history"], [])
+
+        self.inventory.register_supplier(self.actor, "DIST-AN", "SUP-ALT", "Qualified alternative")
+        self.inventory.qualify_supplier(self.quality, "DIST-AN", "SUP-ALT", "approved")
+        self.inventory.create_purchase_order(
+            self.actor, "DIST-AN", "PO-ALT", "SUP-ALT",
+            [{"product_id": "PROD-AN", "quantity": 10, "unit_price_minor": 140}], "EUR",
+        )
+        self.inventory.approve_purchase_order(self.approver, "DIST-AN", "PO-ALT")
+        report = self.inventory.supplier_concentration_risk(self.actor, "DIST-AN")
+        product = report["products"][0]
+        self.assertEqual(product["risk_level"], "diversified")
+        self.assertEqual(product["qualified_supplier_count_with_recent_order_history"], 2)
+        self.assertEqual(product["leading_supplier_share_percent"], 50.0)
+        self.assertEqual(len(product["alternative_suppliers_with_recent_order_history"]), 1)
+
+    def test_supplier_concentration_is_tenant_scoped_and_requires_procurement_permission(self):
+        outsider = claims(Role.DISTRIBUTOR, "OTHER-AN", "outsider")
+        with self.assertRaises(AuthError):
+            self.inventory.supplier_concentration_risk(outsider, "DIST-AN")
+        with self.assertRaises(AuthError):
+            self.inventory.supplier_concentration_risk(self.quality, "DIST-AN")
+        with self.assertRaises(BusinessError):
+            self.inventory.supplier_concentration_risk(self.actor, "DIST-AN", window_days=10)
+
     def test_supplier_intelligence_is_tenant_scoped_and_read_permissioned(self):
         outsider = claims(Role.DISTRIBUTOR, "OTHER-AN", "outsider")
         with self.assertRaises(AuthError):
