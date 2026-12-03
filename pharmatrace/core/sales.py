@@ -1,0 +1,303 @@
+"""Commercial customer orders and outbound distribution workflows."""
+from __future__ import annotations
+
+import secrets
+import sqlite3
+import time
+from contextlib import contextmanager
+from datetime import date
+from collections.abc import Iterator
+
+from .business import BusinessCore, BusinessError, _identifier, _positive_quantity
+from .security import require
+
+
+SALES_SCHEMA = """
+CREATE TABLE IF NOT EXISTS customers (
+    id TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL REFERENCES organizations(id),
+    legal_name TEXT NOT NULL,
+    customer_type TEXT NOT NULL CHECK (customer_type IN ('wholesaler','pharmacy','hospital','clinic','retailer','other')),
+    active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0,1)),
+    created_at REAL NOT NULL,
+    UNIQUE(id, org_id)
+);
+CREATE TABLE IF NOT EXISTS sales_orders (
+    id TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL REFERENCES organizations(id),
+    customer_id TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'draft'
+      CHECK (status IN ('draft','approved','partially_fulfilled','fulfilled','cancelled')),
+    currency TEXT NOT NULL DEFAULT 'EUR',
+    created_by TEXT NOT NULL,
+    approved_by TEXT,
+    created_at REAL NOT NULL,
+    approved_at REAL,
+    UNIQUE(id, org_id),
+    FOREIGN KEY(customer_id, org_id) REFERENCES customers(id, org_id)
+);
+CREATE TABLE IF NOT EXISTS sales_order_lines (
+    id TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL,
+    sales_order_id TEXT NOT NULL,
+    product_id TEXT NOT NULL,
+    ordered_quantity INTEGER NOT NULL CHECK (ordered_quantity > 0),
+    fulfilled_quantity INTEGER NOT NULL DEFAULT 0
+      CHECK (fulfilled_quantity >= 0 AND fulfilled_quantity <= ordered_quantity),
+    unit_price_minor INTEGER NOT NULL CHECK (unit_price_minor >= 0),
+    FOREIGN KEY(sales_order_id, org_id) REFERENCES sales_orders(id, org_id),
+    FOREIGN KEY(product_id, org_id) REFERENCES business_products(id, org_id),
+    UNIQUE(id, org_id)
+);
+CREATE TABLE IF NOT EXISTS sales_fulfillments (
+    id TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL,
+    sales_order_id TEXT NOT NULL,
+    warehouse_id TEXT NOT NULL,
+    idempotency_key TEXT NOT NULL,
+    fulfilled_by TEXT NOT NULL,
+    fulfilled_at REAL NOT NULL,
+    UNIQUE(org_id, idempotency_key),
+    FOREIGN KEY(sales_order_id, org_id) REFERENCES sales_orders(id, org_id),
+    FOREIGN KEY(warehouse_id, org_id) REFERENCES warehouses(id, org_id)
+);
+CREATE TABLE IF NOT EXISTS sales_fulfillment_lines (
+    id TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL,
+    fulfillment_id TEXT NOT NULL,
+    sales_order_line_id TEXT NOT NULL,
+    batch_id TEXT NOT NULL,
+    quantity INTEGER NOT NULL CHECK (quantity > 0),
+    movement_id INTEGER NOT NULL,
+    FOREIGN KEY(fulfillment_id) REFERENCES sales_fulfillments(id),
+    FOREIGN KEY(sales_order_line_id, org_id) REFERENCES sales_order_lines(id, org_id),
+    FOREIGN KEY(batch_id, org_id) REFERENCES batches(id, org_id),
+    FOREIGN KEY(movement_id) REFERENCES inventory_movements(id)
+);
+CREATE INDEX IF NOT EXISTS idx_sales_orders_customer ON sales_orders(org_id, customer_id, status);
+CREATE INDEX IF NOT EXISTS idx_sales_lines_order ON sales_order_lines(org_id, sales_order_id);
+CREATE INDEX IF NOT EXISTS idx_sales_fulfillments_order ON sales_fulfillments(org_id, sales_order_id, fulfilled_at);
+"""
+
+
+class SalesCore:
+    def __init__(self, conn: sqlite3.Connection, ledger, inventory: BusinessCore):
+        self.conn = conn
+        self.ledger = ledger
+        self.inventory = inventory
+        self.conn.executescript(SALES_SCHEMA)
+
+    @contextmanager
+    def _transaction(self) -> Iterator[None]:
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+            self.conn.commit()
+        except Exception:
+            self.conn.rollback()
+            raise
+
+    def _tenant(self, claims: dict, org_id: str, permission: str) -> str:
+        require(claims, permission)
+        org_id = _identifier(org_id, "organization id")
+        if claims.get("org") != org_id:
+            from .security import AuthError
+            raise AuthError("cross-organization access denied")
+        row = self.conn.execute("SELECT status FROM organizations WHERE id=?", (org_id,)).fetchone()
+        if not row or row[0] != "active":
+            raise BusinessError("unknown or suspended organization")
+        return org_id
+
+    def register_customer(self, claims: dict, org_id: str, customer_id: str,
+                          legal_name: str, customer_type: str = "pharmacy") -> None:
+        org_id = self._tenant(claims, org_id, "sales:manage")
+        customer_id = _identifier(customer_id, "customer id")
+        if not isinstance(legal_name, str) or not legal_name.strip() or len(legal_name.strip()) > 200:
+            raise BusinessError("customer legal name is required (max 200 characters)")
+        if customer_type not in {"wholesaler", "pharmacy", "hospital", "clinic", "retailer", "other"}:
+            raise BusinessError("unsupported customer type")
+        with self._transaction():
+            self.conn.execute(
+                "INSERT INTO customers(id,org_id,legal_name,customer_type,created_at) VALUES(?,?,?,?,?)",
+                (customer_id, org_id, legal_name.strip(), customer_type, time.time()),
+            )
+            self.ledger.append(claims["sub"], "sales.customer.create", customer_id,
+                               {"org": org_id, "customer_type": customer_type})
+
+    def create_sales_order(self, claims: dict, org_id: str, order_id: str,
+                           customer_id: str, lines: list[dict], currency: str = "EUR") -> None:
+        org_id = self._tenant(claims, org_id, "sales:manage")
+        order_id = _identifier(order_id, "sales order id")
+        customer_id = _identifier(customer_id, "customer id")
+        if currency not in {"EUR", "USD", "GBP", "IRR", "AED"}:
+            raise BusinessError("unsupported sales order currency")
+        if not isinstance(lines, list) or not 1 <= len(lines) <= 200:
+            raise BusinessError("sales order must contain 1 to 200 lines")
+        normalized = []
+        for line in lines:
+            if not isinstance(line, dict):
+                raise BusinessError("invalid sales order line")
+            product_id = _identifier(line.get("product_id"), "product id")
+            quantity = _positive_quantity(line.get("quantity"))
+            price = line.get("unit_price_minor")
+            if isinstance(price, bool) or not isinstance(price, int) or not 0 <= price <= 10**12:
+                raise BusinessError("unit_price_minor must be a non-negative integer")
+            normalized.append((secrets.token_hex(12), product_id, quantity, price))
+        with self._transaction():
+            customer = self.conn.execute(
+                "SELECT active FROM customers WHERE id=? AND org_id=?", (customer_id, org_id)
+            ).fetchone()
+            if not customer or not customer[0]:
+                raise BusinessError("active customer required")
+            self.conn.execute(
+                "INSERT INTO sales_orders(id,org_id,customer_id,currency,created_by,created_at) VALUES(?,?,?,?,?,?)",
+                (order_id, org_id, customer_id, currency, claims["sub"], time.time()),
+            )
+            for line_id, product_id, quantity, price in normalized:
+                self.conn.execute(
+                    "INSERT INTO sales_order_lines(id,org_id,sales_order_id,product_id,ordered_quantity,unit_price_minor) VALUES(?,?,?,?,?,?)",
+                    (line_id, org_id, order_id, product_id, quantity, price),
+                )
+            self.ledger.append(claims["sub"], "sales.order.create", order_id,
+                               {"org": org_id, "customer": customer_id,
+                                "line_count": len(normalized), "currency": currency})
+
+    def approve_sales_order(self, claims: dict, org_id: str, order_id: str) -> None:
+        org_id = self._tenant(claims, org_id, "sales:approve")
+        order_id = _identifier(order_id, "sales order id")
+        with self._transaction():
+            row = self.conn.execute(
+                "SELECT status,created_by,customer_id FROM sales_orders WHERE id=? AND org_id=?",
+                (order_id, org_id),
+            ).fetchone()
+            if not row:
+                raise BusinessError("unknown sales order")
+            if row[0] != "draft":
+                raise BusinessError("only draft sales orders can be approved")
+            if row[1] == claims["sub"]:
+                raise BusinessError("sales order creator cannot approve their own order")
+            customer = self.conn.execute(
+                "SELECT active FROM customers WHERE id=? AND org_id=?", (row[2], org_id)
+            ).fetchone()
+            if not customer or not customer[0]:
+                raise BusinessError("customer is not active")
+            self.conn.execute(
+                "UPDATE sales_orders SET status='approved',approved_by=?,approved_at=? WHERE id=? AND org_id=?",
+                (claims["sub"], time.time(), order_id, org_id),
+            )
+            self.ledger.append(claims["sub"], "sales.order.approve", order_id,
+                               {"org": org_id, "customer": row[2]})
+
+    def fulfill_sales_order(self, claims: dict, org_id: str, order_id: str,
+                            warehouse_id: str, idempotency_key: str) -> str:
+        org_id = self._tenant(claims, org_id, "sales:fulfill")
+        order_id = _identifier(order_id, "sales order id")
+        warehouse_id = _identifier(warehouse_id, "warehouse id")
+        idempotency_key = _identifier(idempotency_key, "idempotency key")
+        with self._transaction():
+            prior = self.conn.execute(
+                "SELECT id FROM sales_fulfillments WHERE org_id=? AND idempotency_key=?",
+                (org_id, idempotency_key),
+            ).fetchone()
+            if prior:
+                return prior[0]
+            order = self.conn.execute(
+                "SELECT status FROM sales_orders WHERE id=? AND org_id=?", (order_id, org_id)
+            ).fetchone()
+            if not order or order[0] not in {"approved", "partially_fulfilled"}:
+                raise BusinessError("sales order is not open for fulfilment")
+            warehouse = self.conn.execute(
+                "SELECT active FROM warehouses WHERE id=? AND org_id=?", (warehouse_id, org_id)
+            ).fetchone()
+            if not warehouse or not warehouse[0]:
+                raise BusinessError("active dispatch warehouse required")
+            lines = self.conn.execute(
+                "SELECT id,product_id,ordered_quantity,fulfilled_quantity FROM sales_order_lines WHERE sales_order_id=? AND org_id=? ORDER BY id",
+                (order_id, org_id),
+            ).fetchall()
+            outstanding = [(r[0], r[1], r[2] - r[3]) for r in lines if r[2] > r[3]]
+            if not outstanding:
+                raise BusinessError("sales order has no outstanding quantities")
+            allocations = []
+            today = date.today().isoformat()
+            for line_id, product_id, remaining in outstanding:
+                stock = self.conn.execute(
+                    """SELECT ib.batch_id,ib.on_hand,ib.reserved
+                       FROM inventory_balances ib
+                       JOIN batches b ON b.id=ib.batch_id AND b.org_id=ib.org_id
+                       WHERE ib.org_id=? AND ib.warehouse_id=? AND b.product_id=?
+                         AND b.status='released' AND b.expiry>=? AND ib.on_hand>ib.reserved
+                       ORDER BY b.expiry,b.id""",
+                    (org_id, warehouse_id, product_id, today),
+                ).fetchall()
+                for batch_id, on_hand, reserved in stock:
+                    take = min(remaining, on_hand - reserved)
+                    if take:
+                        allocations.append((line_id, batch_id, take))
+                        remaining -= take
+                    if remaining == 0:
+                        break
+                if remaining:
+                    raise BusinessError("insufficient available released stock to fulfil sales order")
+            fulfillment_id = secrets.token_hex(16)
+            self.conn.execute(
+                "INSERT INTO sales_fulfillments(id,org_id,sales_order_id,warehouse_id,idempotency_key,fulfilled_by,fulfilled_at) VALUES(?,?,?,?,?,?,?)",
+                (fulfillment_id, org_id, order_id, warehouse_id, idempotency_key, claims["sub"], time.time()),
+            )
+            fulfilled_by_line = {}
+            for line_id, batch_id, quantity in allocations:
+                movement_id = self.inventory._post_movement(
+                    claims, org_id, warehouse_id, batch_id, "dispatch", quantity,
+                    "sales-order:" + order_id, "sf-" + secrets.token_hex(24),
+                )
+                self.conn.execute(
+                    "INSERT INTO sales_fulfillment_lines(id,org_id,fulfillment_id,sales_order_line_id,batch_id,quantity,movement_id) VALUES(?,?,?,?,?,?,?)",
+                    (secrets.token_hex(12), org_id, fulfillment_id, line_id, batch_id, quantity, movement_id),
+                )
+                fulfilled_by_line[line_id] = fulfilled_by_line.get(line_id, 0) + quantity
+            for line_id, quantity in fulfilled_by_line.items():
+                self.conn.execute(
+                    "UPDATE sales_order_lines SET fulfilled_quantity=fulfilled_quantity+? WHERE id=? AND org_id=?",
+                    (quantity, line_id, org_id),
+                )
+            remaining_count = self.conn.execute(
+                "SELECT COUNT(*) FROM sales_order_lines WHERE sales_order_id=? AND org_id=? AND fulfilled_quantity<ordered_quantity",
+                (order_id, org_id),
+            ).fetchone()[0]
+            new_status = "partially_fulfilled" if remaining_count else "fulfilled"
+            self.conn.execute(
+                "UPDATE sales_orders SET status=? WHERE id=? AND org_id=?", (new_status, order_id, org_id)
+            )
+            self.ledger.append(claims["sub"], "sales.order.fulfil", fulfillment_id,
+                               {"org": org_id, "sales_order": order_id, "warehouse": warehouse_id,
+                                "allocation_count": len(allocations), "status": new_status,
+                                "idempotency_key": idempotency_key})
+            return fulfillment_id
+
+    def sales_order(self, claims: dict, org_id: str, order_id: str) -> dict:
+        org_id = self._tenant(claims, org_id, "sales:read")
+        order_id = _identifier(order_id, "sales order id")
+        order = self.conn.execute(
+            "SELECT id,customer_id,status,currency,created_by,approved_by,created_at,approved_at FROM sales_orders WHERE id=? AND org_id=?",
+            (order_id, org_id),
+        ).fetchone()
+        if not order:
+            raise BusinessError("unknown sales order")
+        lines = self.conn.execute(
+            "SELECT id,product_id,ordered_quantity,fulfilled_quantity,unit_price_minor FROM sales_order_lines WHERE sales_order_id=? AND org_id=? ORDER BY id",
+            (order_id, org_id),
+        ).fetchall()
+        fulfillment_rows = self.conn.execute(
+            """SELECT sf.id,sfl.sales_order_line_id,sfl.batch_id,sfl.quantity,sf.fulfilled_at
+               FROM sales_fulfillments sf JOIN sales_fulfillment_lines sfl ON sfl.fulfillment_id=sf.id
+               WHERE sf.sales_order_id=? AND sf.org_id=? ORDER BY sf.fulfilled_at,sfl.id""",
+            (order_id, org_id),
+        ).fetchall()
+        return {
+            "id": order[0], "customer_id": order[1], "status": order[2], "currency": order[3],
+            "created_by": order[4], "approved_by": order[5], "created_at": order[6], "approved_at": order[7],
+            "lines": [{"id": r[0], "product_id": r[1], "ordered_quantity": r[2],
+                       "fulfilled_quantity": r[3], "unit_price_minor": r[4]} for r in lines],
+            "fulfillments": [{"id": r[0], "sales_order_line_id": r[1], "batch_id": r[2],
+                              "quantity": r[3], "fulfilled_at": r[4]} for r in fulfillment_rows],
+        }
