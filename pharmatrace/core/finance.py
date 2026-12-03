@@ -683,15 +683,33 @@ class FinanceCore:
             if isinstance(value, bool) or not isinstance(value, int) or not minimum <= value <= maximum:
                 raise BusinessError(f"{label} must be between {minimum} and {maximum}")
         cutoff = time.time() - window_days * 86400
+        as_of_date = date.today()
+        today_text = as_of_date.isoformat()
+        expiring_30d = (as_of_date + timedelta(days=30)).isoformat()
         products = self.conn.execute(
-            """SELECT bp.id,bp.name,COALESCE(SUM(ib.on_hand),0),
-                      COALESCE(SUM(ib.reserved),0)
+            """SELECT bp.id,bp.name,
+                      COALESCE(SUM(ib.on_hand),0),
+                      COALESCE(SUM(ib.reserved),0),
+                      COALESCE(SUM(CASE WHEN b.status='released' AND b.expiry>=?
+                                        THEN ib.on_hand ELSE 0 END),0),
+                      COALESCE(SUM(CASE WHEN b.status='released' AND b.expiry>=?
+                                        THEN ib.reserved ELSE 0 END),0),
+                      COALESCE(SUM(CASE WHEN b.status='quarantine'
+                                        THEN ib.on_hand ELSE 0 END),0),
+                      COALESCE(SUM(CASE WHEN b.status IN ('recalled','blocked')
+                                        THEN ib.on_hand ELSE 0 END),0),
+                      COALESCE(SUM(CASE WHEN b.status='expired' OR b.expiry<?
+                                        THEN ib.on_hand ELSE 0 END),0),
+                      COALESCE(SUM(CASE WHEN b.status='released'
+                                        AND b.expiry BETWEEN ? AND ?
+                                        THEN ib.on_hand ELSE 0 END),0)
                FROM business_products bp
                LEFT JOIN batches b ON b.product_id=bp.id AND b.org_id=bp.org_id
                LEFT JOIN inventory_balances ib
                  ON ib.batch_id=b.id AND ib.org_id=b.org_id
                WHERE bp.org_id=? AND bp.active=1
-               GROUP BY bp.id,bp.name ORDER BY bp.name""", (org_id,)
+               GROUP BY bp.id,bp.name ORDER BY bp.name""",
+            (today_text,today_text,today_text,today_text,expiring_30d,org_id),
         ).fetchall()
         demand_rows = self.conn.execute(
             """SELECT sol.product_id,SUM(fl.quantity)
@@ -706,16 +724,40 @@ class FinanceCore:
         demand = {row[0]: row[1] for row in demand_rows}
         output = []
         horizon = lead_time_days + safety_stock_days
-        for product_id, name, on_hand, reserved in products:
+        for (product_id, name, on_hand, reserved, saleable_on_hand,
+             saleable_reserved, quarantine_quantity, recalled_or_blocked_quantity,
+             expired_quantity, expiring_30d_quantity) in products:
             shipped = demand.get(product_id, 0)
             daily = shipped / window_days
             reorder_point = int(daily * horizon + 0.999999)
-            available = on_hand - reserved
+            available = max(saleable_on_hand - saleable_reserved, 0)
+            excluded_stock = max(on_hand - saleable_on_hand, 0)
             days_cover = round(available / daily, 1) if daily else None
+            alerts = []
+            if quarantine_quantity:
+                alerts.append("quarantine_stock_excluded")
+            if recalled_or_blocked_quantity:
+                alerts.append("recalled_or_blocked_stock_excluded")
+            if expired_quantity:
+                alerts.append("expired_stock_excluded")
+            if expiring_30d_quantity:
+                alerts.append("released_stock_expiring_within_30_days")
+            if excluded_stock and daily and available <= reorder_point:
+                alerts.append("saleable_stock_shortage")
             output.append({
                 "product_id": product_id, "product_name": name,
                 "window_days": window_days, "shipped_quantity": shipped,
                 "average_daily_demand": round(daily, 4),
+                "physical_on_hand_stock": on_hand,
+                "physical_reserved_stock": reserved,
+                "saleable_on_hand_stock": saleable_on_hand,
+                "saleable_reserved_stock": saleable_reserved,
+                "quarantine_stock": quarantine_quantity,
+                "recalled_or_blocked_stock": recalled_or_blocked_quantity,
+                "expired_stock": expired_quantity,
+                "expiring_within_30_days_stock": expiring_30d_quantity,
+                "excluded_from_saleable_stock": excluded_stock,
+                "inventory_alerts": alerts,
                 "available_stock": available, "days_of_cover": days_cover,
                 "lead_time_days": lead_time_days,
                 "safety_stock_days": safety_stock_days,
