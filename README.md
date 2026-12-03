@@ -133,3 +133,11 @@ docs/          THREAT_MODEL.md  PROPOSAL_FA.md
 
 ## License
 MIT
+
+
+### Quality Command Center
+- Open the authenticated quality operations dashboard at `/quality/dashboard`.
+- Sign in with an existing organization account. Dashboard API requests use the issued bearer token; the browser retains it only for the current tab session.
+- The recall register supports search and status/severity filters, per-recall response coverage and outstanding customer/batch counts, detail inspection, and CSV reconciliation download.
+- Dashboard page assets use a restrictive same-origin Content Security Policy and `Cache-Control: no-store`. The dashboard API remains tenant-scoped and requires `recall:read`.
+- The dashboard summarizes up to 200 recent recall records. Customer-reported quarantine, returns and destruction are not independently verified evidence of physical disposition or regulatory closure.
