@@ -7,6 +7,7 @@ recorded in the existing tamper-evident ledger.
 """
 from __future__ import annotations
 
+import re
 import sqlite3
 import time
 from collections.abc import Iterator
