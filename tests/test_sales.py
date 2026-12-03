@@ -58,6 +58,25 @@ class TestSalesCore(unittest.TestCase):
             [("BATCH-S1", 4), ("BATCH-S2", 3)],
         )
 
+    def test_fulfilment_idempotency_key_cannot_be_reused_for_another_order(self):
+        self._approved_order("SO-IDEM-A", 1)
+        self.sales.fulfill_sales_order(
+            self.actor, "DIST-SALES", "SO-IDEM-A", "WH-S", "same-key-1"
+        )
+        self.sales.register_customer(self.actor, "DIST-SALES", "CUST-IDEM-B", "Second Pharmacy")
+        self.sales.create_sales_order(
+            self.actor, "DIST-SALES", "SO-IDEM-B", "CUST-IDEM-B",
+            [{"product_id": "PROD-S", "quantity": 1, "unit_price_minor": 320}],
+        )
+        self.sales.approve_sales_order(
+            claims(Role.DISTRIBUTOR, "DIST-SALES", "second-approver"),
+            "DIST-SALES", "SO-IDEM-B",
+        )
+        with self.assertRaises(BusinessError):
+            self.sales.fulfill_sales_order(
+                self.actor, "DIST-SALES", "SO-IDEM-B", "WH-S", "same-key-1"
+            )
+
     def test_duplicate_product_lines_share_one_fefo_stock_pool(self):
         self.sales.register_customer(self.actor, "DIST-SALES", "CUST-SPLIT", "Split Order Pharmacy")
         self.sales.create_sales_order(
