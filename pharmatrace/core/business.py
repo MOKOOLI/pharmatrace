@@ -11,6 +11,7 @@ import re
 import secrets
 import sqlite3
 import time
+from datetime import datetime, timezone
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import date
@@ -212,6 +213,11 @@ class BusinessCore:
         self.conn = conn
         self.ledger = ledger
         self.conn.executescript(BUSINESS_SCHEMA)
+        purchase_order_columns = {
+            row[1] for row in self.conn.execute("PRAGMA table_info(purchase_orders)")
+        }
+        if "expected_delivery_date" not in purchase_order_columns:
+            self.conn.execute("ALTER TABLE purchase_orders ADD COLUMN expected_delivery_date TEXT")
 
     @contextmanager
     def _transaction(self) -> Iterator[None]:
@@ -286,11 +292,19 @@ class BusinessCore:
                                {"org": org_id, "from": row[0], "to": status})
 
     def create_purchase_order(self, claims: dict, org_id: str, order_id: str,
-                              supplier_id: str, lines: list[dict], currency: str = "EUR") -> None:
+                              supplier_id: str, lines: list[dict], currency: str = "EUR",
+                              expected_delivery_date: str | None = None) -> None:
         org_id = self._tenant(claims, org_id, "procurement:manage")
         order_id, supplier_id = _identifier(order_id, "purchase order id"), _identifier(supplier_id, "supplier id")
         if currency not in {"EUR", "USD", "GBP", "IRR", "AED"}:
             raise BusinessError("unsupported purchase order currency")
+        if expected_delivery_date is not None:
+            try:
+                parsed_delivery_date = date.fromisoformat(expected_delivery_date)
+            except (TypeError, ValueError):
+                raise BusinessError("expected_delivery_date must be a valid ISO date (YYYY-MM-DD)")
+            if parsed_delivery_date.isoformat() != expected_delivery_date:
+                raise BusinessError("expected_delivery_date must use YYYY-MM-DD format")
         if not isinstance(lines, list) or not 1 <= len(lines) <= 200:
             raise BusinessError("purchase order must contain 1 to 200 lines")
         normalized = []
@@ -311,9 +325,11 @@ class BusinessCore:
             if not supplier or supplier[0] != "approved":
                 raise BusinessError("purchase orders require an approved supplier")
             self.conn.execute(
-                """INSERT INTO purchase_orders(id,org_id,supplier_id,currency,created_by,created_at)
-                   VALUES(?,?,?,?,?,?)""",
-                (order_id, org_id, supplier_id, currency, claims["sub"], time.time()),
+                """INSERT INTO purchase_orders
+                   (id,org_id,supplier_id,currency,created_by,created_at,expected_delivery_date)
+                   VALUES(?,?,?,?,?,?,?)""",
+                (order_id, org_id, supplier_id, currency, claims["sub"], time.time(),
+                 expected_delivery_date),
             )
             for line_id, product_id, quantity, price in normalized:
                 self.conn.execute(
@@ -324,7 +340,8 @@ class BusinessCore:
                 )
             self.ledger.append(claims["sub"], "procurement.po.create", order_id,
                                {"org": org_id, "supplier": supplier_id, "line_count": len(normalized),
-                                "currency": currency})
+                                "currency": currency,
+                                "expected_delivery_date": expected_delivery_date})
 
     def approve_purchase_order(self, claims: dict, org_id: str, order_id: str) -> None:
         org_id = self._tenant(claims, org_id, "procurement:approve")
@@ -825,6 +842,45 @@ class BusinessCore:
                     "basis": "quantity-weighted purchase-order unit prices; same product and currency",
                 })
 
+        delivery_rows = self.conn.execute(
+            """SELECT po.id,po.supplier_id,po.expected_delivery_date,po.status,
+                      COALESCE(SUM(pol.ordered_quantity),0),
+                      COALESCE(SUM((SELECT SUM(gr.quantity)
+                                    FROM goods_receipts gr
+                                    WHERE gr.line_id=pol.id AND gr.org_id=pol.org_id
+                                      AND date(gr.received_at,'unixepoch')<=po.expected_delivery_date)),0),
+                      COALESCE(SUM(pol.ordered_quantity-pol.received_quantity),0)
+               FROM purchase_orders po
+               LEFT JOIN purchase_order_lines pol
+                 ON pol.purchase_order_id=po.id AND pol.org_id=po.org_id
+               WHERE po.org_id=? AND po.status NOT IN ('draft','cancelled')
+                 AND po.expected_delivery_date IS NOT NULL
+               GROUP BY po.id,po.supplier_id,po.expected_delivery_date,po.status""",
+            (org_id,),
+        ).fetchall()
+        as_of_date = datetime.now(timezone.utc).date().isoformat()
+        delivery_metrics = {}
+        for (order_id, supplier_id, due_date, order_status, ordered_units,
+             on_time_units, outstanding_units) in delivery_rows:
+            if due_date >= as_of_date:
+                continue
+            metric = delivery_metrics.setdefault(supplier_id, {
+                "due_order_count": 0, "due_order_units": 0,
+                "on_time_received_units": 0, "overdue_open_order_count": 0,
+                "overdue_open_units": 0, "as_of_date": as_of_date,
+            })
+            metric["due_order_count"] += 1
+            metric["due_order_units"] += ordered_units
+            metric["on_time_received_units"] += on_time_units
+            if outstanding_units > 0 and order_status != "received":
+                metric["overdue_open_order_count"] += 1
+                metric["overdue_open_units"] += outstanding_units
+        for metric in delivery_metrics.values():
+            metric["on_time_delivery_percent"] = (
+                round(metric["on_time_received_units"] * 100 / metric["due_order_units"], 1)
+                if metric["due_order_units"] else None
+            )
+
         suppliers_out = []
         totals = {
             "supplier_count": len(rows),
@@ -866,11 +922,17 @@ class BusinessCore:
                 "unit_receipt_completion_percent": completion,
                 "receipt_batch_status_snapshot": receipt_status.get(supplier_id, {}),
                 "same_product_currency_price_comparisons": comparisons.get(supplier_id, []),
+                "delivery_performance": delivery_metrics.get(supplier_id, {
+                    "due_order_count": 0, "due_order_units": 0,
+                    "on_time_received_units": 0, "on_time_delivery_percent": None,
+                    "overdue_open_order_count": 0, "overdue_open_units": 0,
+                    "as_of_date": as_of_date,
+                }),
                 "evidence_coverage": {
                     "purchase_order_history": po_count > 0,
                     "goods_receipt_history": bool(receipt_status.get(supplier_id)),
                     "peer_price_benchmark": bool(comparisons.get(supplier_id)),
-                    "delivery_timeliness": "not_available_no_promised_or_due_date_field",
+                    "delivery_timeliness": bool(delivery_metrics.get(supplier_id)),
                     "supplier_quality_rejection_rate": "not_available_no_receipt_level_disposition_history",
                 },
             })
@@ -882,7 +944,7 @@ class BusinessCore:
                 "price_comparison": "quantity-weighted purchase-order unit prices, compared only for the same product and currency",
                 "batch_status": "current batch status snapshot for batches linked to supplier receipts; not a receipt-level supplier quality verdict",
                 "not_scored": [
-                    "delivery timeliness is not scored because promised/due dates are not captured",
+                    "delivery timeliness is scored only for orders with an expected delivery date earlier than the UTC as-of date; legacy and undated orders are excluded",
                     "supplier rejection rate is not scored because receipt-level quality disposition history is not captured",
                     "no opaque composite supplier risk score is generated",
                 ],
