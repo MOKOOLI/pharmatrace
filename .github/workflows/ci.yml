@@ -11,7 +11,7 @@ jobs:
         with: { python-version: "${{ matrix.python }}" }
       - run: pip install -r requirements-dev.txt
       - name: Lint
-        run: ruff check --diff .
+        run: ruff check .
       - name: Unit + security tests
         run: pytest -q
       - name: SAST (bandit)
