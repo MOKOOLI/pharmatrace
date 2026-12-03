@@ -310,6 +310,73 @@ def get_recall_report(recall_id: str, c: dict = Depends(claims)):
     return quality.recall_report(c, c["org"], recall_id)
 
 
+@app.get("/business/quality/command-center")
+def quality_command_center(c: dict = Depends(claims)):
+    """Tenant-scoped operational overview; reported dispositions are not independently verified."""
+    from pharmatrace.core.security import require
+
+    require(c, "recall:read")
+    recall_rows = svc.conn.execute(
+        """SELECT id,reason,severity,status,created_at
+           FROM recall_cases WHERE org_id=? ORDER BY created_at DESC,id DESC LIMIT 200""",
+        (c["org"],),
+    ).fetchall()
+
+    recalls = []
+    totals = {
+        "recalls_total": len(recall_rows),
+        "recalls_open": 0,
+        "critical_open": 0,
+        "affected_customer_batches": 0,
+        "pending_customer_batches": 0,
+        "reported_quarantined_units": 0,
+        "reported_return_initiated_units": 0,
+        "reported_destroyed_units": 0,
+    }
+    for row in recall_rows:
+        report = quality.recall_report(c, c["org"], row[0])
+        coverage = report["response_coverage"]
+        open_status = str(row[3]).lower() not in {"closed", "completed", "resolved"}
+        if open_status:
+            totals["recalls_open"] += 1
+            if str(row[2]).lower() == "critical":
+                totals["critical_open"] += 1
+        totals["affected_customer_batches"] += coverage["affected_customer_batches"]
+        totals["pending_customer_batches"] += coverage["pending_customer_batches"].__len__()
+        for response in report["customer_responses"]:
+            totals["reported_quarantined_units"] += response["quantity_quarantined"]
+            totals["reported_return_initiated_units"] += response["quantity_return_initiated"]
+            totals["reported_destroyed_units"] += response["quantity_reported_destroyed"]
+        recalls.append({
+            "recall_id": row[0],
+            "reason": row[1],
+            "severity": row[2],
+            "status": row[3],
+            "created_at": row[4],
+            "batches_count": len(report["batches"]),
+            "affected_customer_batches": coverage["affected_customer_batches"],
+            "response_recorded_customer_batches": coverage["response_recorded_customer_batches"],
+            "pending_customer_batches": len(coverage["pending_customer_batches"]),
+            "response_coverage_percent": coverage["coverage_percent"],
+            "latest_status_counts": coverage["latest_status_counts"],
+        })
+    totals["coverage_percent"] = (
+        round(
+            (totals["affected_customer_batches"] - totals["pending_customer_batches"])
+            * 100 / totals["affected_customer_batches"], 1
+        ) if totals["affected_customer_batches"] else None
+    )
+    return {
+        "totals": totals,
+        "recalls": recalls,
+        "scope_note": (
+            "The dashboard covers the latest 200 recall records for this organization. "
+            "Customer-reported quarantine, returns and destruction are unverified reports, "
+            "not proof of physical recovery, destruction or regulatory closure."
+        ),
+    }
+
+
 @app.get("/business/recalls/{recall_id}/export.csv")
 def export_recall_report_csv(recall_id: str, c: dict = Depends(claims)):
     """Download a tenant-scoped recall reconciliation CSV for operational follow-up."""
