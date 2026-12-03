@@ -15,6 +15,7 @@ class TestBusinessCore(unittest.TestCase):
         self.core.provision_organization("DIST-B", "Distributor B", "distributor")
         self.actor = claims(Role.DISTRIBUTOR, "DIST-A", "operator-a")
         self.other = claims(Role.DISTRIBUTOR, "DIST-B", "operator-b")
+        self.quality = claims(Role.REGULATOR, "DIST-A", "quality-officer")
         self.core.create_site(self.actor, "DIST-A", "SITE-1", "MAIN", "Main facility", "warehouse")
         self.core.create_warehouse(self.actor, "DIST-A", "WH-1", "SITE-1", "CENTRAL", "Central warehouse")
         self.core.register_product(
@@ -23,8 +24,10 @@ class TestBusinessCore(unittest.TestCase):
         )
         self.expiry_soon = (date.today() + timedelta(days=10)).isoformat()
         self.expiry_later = (date.today() + timedelta(days=60)).isoformat()
-        self.core.create_batch(self.actor, "DIST-A", "BATCH-1", "PROD-1", "LOT-OLD", self.expiry_soon, "released")
-        self.core.create_batch(self.actor, "DIST-A", "BATCH-2", "PROD-1", "LOT-NEW", self.expiry_later, "released")
+        self.core.create_batch(self.actor, "DIST-A", "BATCH-1", "PROD-1", "LOT-OLD", self.expiry_soon)
+        self.core.create_batch(self.actor, "DIST-A", "BATCH-2", "PROD-1", "LOT-NEW", self.expiry_later)
+        self.core.set_batch_status(self.quality, "DIST-A", "BATCH-1", "released")
+        self.core.set_batch_status(self.quality, "DIST-A", "BATCH-2", "released")
 
     def test_receipt_is_atomic_and_idempotent(self):
         first = self.core.receive_stock(
@@ -70,6 +73,17 @@ class TestBusinessCore(unittest.TestCase):
         after = self.trace.conn.execute("SELECT COUNT(*) FROM ledger").fetchone()[0]
         self.assertEqual(before, after)
         self.assertTrue(self.trace.ledger.verify().ok)
+
+    def test_distributor_cannot_self_release_batch(self):
+        with self.assertRaises(AuthError):
+            self.core.create_batch(
+                self.actor, "DIST-A", "BATCH-SELF", "PROD-1", "LOT-SELF", self.expiry_later, "released"
+            )
+
+    def test_recalled_batch_cannot_be_released_again(self):
+        self.core.set_batch_status(self.actor, "DIST-A", "BATCH-1", "recalled")
+        with self.assertRaises(BusinessError):
+            self.core.set_batch_status(self.quality, "DIST-A", "BATCH-1", "released")
 
     def test_quarantined_batch_cannot_be_received(self):
         self.core.create_batch(
