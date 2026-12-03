@@ -166,6 +166,7 @@ class TestRecallCustomerResponses(unittest.TestCase):
         )
         token = created["token"]
         self.assertEqual(created["delivery_status"], "not_sent")
+        self.assertEqual(created["portal_path"], "/portal/recalls#token=" + token)
         stored_hash = self.trace.conn.execute(
             "SELECT token_hash FROM recall_portal_links WHERE id=?",
             (created["portal_link_id"],),
