@@ -24,6 +24,13 @@ def test_procurement_dashboard_assets_are_served_with_restrictive_headers():
     assert "/business/procurement/stock-risk" in schema["paths"]
     assert "/business/procurement/supplier-concentration" in schema["paths"]
     assert "/business/procurement/decision-engine" in schema["paths"]
+    assert "/business/procurement/rfqs" in schema["paths"]
+    assert "/business/procurement/rfqs/{rfq_id}" in schema["paths"]
+    assert "/business/procurement/rfqs/{rfq_id}/quotes/{supplier_id}" in schema["paths"]
+    assert "/business/procurement/rfqs/{rfq_id}/award" in schema["paths"]
+    assert "استعلام رسمی قیمت" in page.text
+    assert "business/procurement/rfqs" in script.text
+
     schema = client.get("/openapi.json").json()
     assert "/business/purchase-orders" in schema["paths"]
     assert "expected_delivery_date" in schema["components"]["schemas"]["PurchaseOrderIn"]["properties"]
