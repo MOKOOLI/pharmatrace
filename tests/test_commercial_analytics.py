@@ -4,7 +4,7 @@ from datetime import date, timedelta
 from pharmatrace.core.business import BusinessCore
 from pharmatrace.core.finance import FinanceCore
 from pharmatrace.core.sales import SalesCore
-from pharmatrace.core.security import Role
+from pharmatrace.core.security import AuthError, Role
 from pharmatrace.core.service import TraceService
 from tests.helpers import claims
 
@@ -98,7 +98,7 @@ class TestCommercialAnalytics(unittest.TestCase):
 
     def test_cross_tenant_analytics_are_denied(self):
         outsider = claims(Role.DISTRIBUTOR, "OTHER-AN", "outsider")
-        with self.assertRaises(Exception):
+        with self.assertRaises(AuthError):
             self.finance.profitability_report(outsider, "DIST-AN")
 
 
