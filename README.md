@@ -24,6 +24,18 @@ detection on public QR scans to catch cloned serials, resellers, and counterfeit
 | **Automation** | n8n workflow: hourly anomaly report + ledger integrity check → Telegram / email |
 | **DevSecOps** | GitHub Actions: ruff, pytest, bandit (SAST), pip-audit (SCA) |
 
+## Customer recall response portal
+
+The commercial quality workflow includes a bilingual English/Persian customer-facing recall response page at `/portal/recalls`. Recall owners can issue short-lived, revocable bearer credentials scoped to one customer and one recalled batch. The portal exposes only that recall/batch context and accepts customer-reported acknowledgement or disposition responses. Credentials are stored as SHA-256 hashes, and submissions are written to the append-only recall response history and audit ledger.
+
+Portal access APIs:
+- `POST /business/recalls/{recall_id}/portal-links` — issue a 5-minute to 7-day scoped link (default 72 hours).
+- `POST /portal/recalls/access` — validate a credential and retrieve its restricted recall view.
+- `POST /portal/recalls/respond` — submit a customer response.
+- `POST /business/recall-portal-links/{link_id}/revoke` — revoke access.
+
+The portal is included in the Docker image. Link creation currently returns `delivery_status=not_sent`: no email/SMS provider is configured or invoked. The credential must be delivered through an approved secure channel. It is not identity proofing, proof of delivery, or independent verification of customer-reported stock disposition. See [the recall workflow guide](docs/RETURNS_RECALL_WORKFLOW.md) for security and operational boundaries.
+
 ## 🏗 Architecture
 
 ```mermaid
