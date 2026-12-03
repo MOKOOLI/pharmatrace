@@ -146,7 +146,7 @@ MIT
 ### Supplier & Procurement Intelligence
 - `GET /business/procurement/supplier-intelligence` returns an organization-scoped supplier register with qualification status, purchase-order status counts, ordered/received/outstanding units, receipt batch-status snapshots and same-product/same-currency weighted purchase-price comparisons.
 - The endpoint requires the read-only `procurement:read` permission. It does not expose another organization's supplier or procurement data.
-- No delivery-timeliness score is fabricated: purchase orders do not currently capture promised/due dates. No supplier rejection rate is fabricated: receipt-level quality disposition history is not yet available. Batch status is shown only as a current snapshot, not as a supplier quality verdict.
+- Delivery-timeliness scoring uses only purchase orders with recorded expected delivery dates and past-due reporting dates. Undated legacy orders are excluded. No supplier rejection rate is fabricated: receipt-level quality disposition history is not yet available. Batch status is shown only as a current snapshot, not as a supplier quality verdict.
 - Price benchmarks compare quantity-weighted PO line prices only for the same product and currency. No FX conversion or opaque composite supplier score is inferred.
 
 
@@ -172,3 +172,10 @@ MIT
 
 - Shortage risk now offsets projected demand with only outstanding quantities on approved/partially received purchase orders from currently approved suppliers whose expected delivery dates fall on or before the configured lead-time cutoff. Overdue, undated and orders from suppliers no longer approved are disclosed separately and never counted as dependable inbound stock.
 - The replenishment response reports confirmed incoming units due within lead time, projected available units after those receipts, and projected days of cover. Suggested reorder quantity is calculated after this conservative inbound adjustment; this is still a deterministic planning baseline, not a forecast of delivery certainty.
+
+ 
+### Product sourcing concentration intelligence
+- `GET /business/procurement/supplier-concentration?window_days=365` reports product-level sourcing concentration for a tenant-scoped 30–730 day window and requires `procurement:read`.
+- Concentration is calculated from ordered units on approved, non-draft/non-cancelled purchase orders from currently approved suppliers. The response identifies single-source products, high/moderate concentration, the leading supplier's share, and alternative suppliers that also have approved status and recent order history.
+- An alternative's historical order record does not prove present capacity, availability, delivery performance, product equivalence or regulatory interchangeability. This is a sourcing-exposure indicator, not a composite supplier risk score.
+- The Procurement Intelligence dashboard displays single-source exposure and evidence-backed alternative suppliers. No cross-currency price comparisons or inferred supplier capacity are used.
