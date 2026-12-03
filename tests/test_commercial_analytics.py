@@ -165,6 +165,59 @@ class TestCommercialAnalytics(unittest.TestCase):
         self.assertEqual(product["reorder_point_quantity"], 3)
         self.assertEqual(product["suggested_reorder_quantity"], 0)
 
+    def test_replenishment_offsets_shortage_with_qualified_inbound_due_within_horizon(self):
+        due_date = (date.today() + timedelta(days=14)).isoformat()
+        self.inventory.create_purchase_order(
+            self.actor, "DIST-AN", "PO-INBOUND", "SUP-AN",
+            [{"product_id": "PROD-AN", "quantity": 10, "unit_price_minor": 125}],
+            "EUR", due_date,
+        )
+        self.inventory.approve_purchase_order(
+            self.approver, "DIST-AN", "PO-INBOUND"
+        )
+        report = self.finance.replenishment_report(
+            self.actor, "DIST-AN", window_days=90,
+            lead_time_days=90, safety_stock_days=14,
+        )
+        product = report["products"][0]
+        self.assertEqual(product["available_stock"], 4)
+        self.assertEqual(product["confirmed_incoming_within_planning_horizon"], 10)
+        self.assertEqual(product["projected_available_stock"], 14)
+        self.assertEqual(product["reorder_point_quantity"], 7)
+        self.assertEqual(product["suggested_reorder_quantity"], 0)
+        self.assertFalse(product["reorder_recommended"])
+        self.assertEqual(product["signal"], "covered")
+
+    def test_replenishment_does_not_count_overdue_or_undated_purchase_orders(self):
+        yesterday = (date.today() - timedelta(days=1)).isoformat()
+        self.inventory.create_purchase_order(
+            self.actor, "DIST-AN", "PO-OVERDUE-RISK", "SUP-AN",
+            [{"product_id": "PROD-AN", "quantity": 20, "unit_price_minor": 125}],
+            "EUR", yesterday,
+        )
+        self.inventory.approve_purchase_order(
+            self.approver, "DIST-AN", "PO-OVERDUE-RISK"
+        )
+        self.inventory.create_purchase_order(
+            self.actor, "DIST-AN", "PO-UNDATED-RISK", "SUP-AN",
+            [{"product_id": "PROD-AN", "quantity": 30, "unit_price_minor": 125}],
+            "EUR",
+        )
+        self.inventory.approve_purchase_order(
+            self.approver, "DIST-AN", "PO-UNDATED-RISK"
+        )
+        report = self.finance.replenishment_report(
+            self.actor, "DIST-AN", window_days=90,
+            lead_time_days=30, safety_stock_days=14,
+        )
+        product = report["products"][0]
+        self.assertEqual(product["confirmed_incoming_within_planning_horizon"], 0)
+        self.assertEqual(product["overdue_open_purchase_order_units"], 20)
+        self.assertEqual(product["undated_open_purchase_order_units"], 30)
+        self.assertEqual(product["projected_available_stock"], 4)
+        self.assertIn("overdue_purchase_order_not_counted", product["inventory_alerts"])
+        self.assertIn("undated_purchase_order_not_counted", product["inventory_alerts"])
+
     def test_replenishment_excludes_recalled_stock_from_saleable_availability(self):
         self.inventory.set_batch_status(
             self.quality, "DIST-AN", "BATCH-AN", "recalled"
