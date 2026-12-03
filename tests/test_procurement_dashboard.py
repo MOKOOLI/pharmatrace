@@ -1,0 +1,22 @@
+from fastapi.testclient import TestClient
+
+from pharmatrace.api.main import app
+
+
+def test_procurement_dashboard_assets_are_served_with_restrictive_headers():
+    client = TestClient(app)
+    page = client.get("/procurement/dashboard")
+    script = client.get("/procurement/dashboard.js")
+    styles = client.get("/procurement/dashboard.css")
+
+    assert page.status_code == 200
+    assert "هوشمندی تأمین‌کنندگان" in page.text
+    assert script.status_code == 200
+    assert "business/procurement/supplier-intelligence" in script.text
+    assert "sessionStorage" in script.text
+    assert styles.status_code == 200
+    for response in (page, script, styles):
+        assert response.headers["cache-control"] == "no-store"
+        assert "default-src 'none'" in response.headers["content-security-policy"]
+        assert "script-src 'self'" in response.headers["content-security-policy"]
+        assert response.headers["x-content-type-options"] == "nosniff"
