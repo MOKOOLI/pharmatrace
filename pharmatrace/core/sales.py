@@ -11,7 +11,6 @@ from datetime import date
 from .business import BusinessCore, BusinessError, _identifier, _positive_quantity
 from .security import require
 
-
 SALES_SCHEMA = """
 CREATE TABLE IF NOT EXISTS customers (
     id TEXT PRIMARY KEY,
