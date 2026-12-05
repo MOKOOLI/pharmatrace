@@ -202,3 +202,7 @@ MIT
 - Dashboard includes RFQ creation, invited-supplier selection, internal quote entry, quote comparison and draft-PO award.
 - No supplier-facing portal, outbound email, external quotation delivery or supplier identity verification is claimed in this increment. The UI clearly identifies quote entry as internal staff recording.
 - Price comparisons exclude undocumented freight, tax, rebates and other landed costs; quote prices are not represented as final landed cost.
+
+
+### Live executive overview
+After organization sign-in, the workspace queries the existing quality command center, procurement decision engine, receivables aging, and profitability APIs independently. The cards are role-aware: forbidden modules remain unavailable rather than showing zero. Finance values are not combined across currencies; profitability only counts products with comparable same-currency cost evidence. Procurement suggestions do not create orders, and customer-reported recall dispositions are not treated as verified physical outcomes.
