@@ -153,18 +153,23 @@
         const operation=el("td");
         if(i.outstanding_minor>0&&["open","partially_paid"].includes(i.status)){
           const pay=el("button","button subtle","ثبت دریافت وجه");pay.type="button";
+          let pendingPayment=null;
           pay.addEventListener("click",async()=>{
-            const raw=window.prompt("مبلغ دریافتی به واحد خرد "+i.currency+" را وارد کنید:",String(i.outstanding_minor));
-            if(raw===null)return;
-            if(!/^\\d+$/.test(raw)||Number(raw)<=0||Number(raw)>i.outstanding_minor){window.alert("مبلغ باید عدد صحیح مثبت و حداکثر برابر مانده فاکتور باشد.");return;}
-            const reference=window.prompt("شناسه/مرجع بانکی پرداخت را وارد کنید:");
-            if(!reference||!reference.trim())return;
-            if(!window.confirm("دریافت "+amount(Number(raw),i.currency)+" برای فاکتور "+i.invoice_number+" ثبت شود؟"))return;
+            if(!pendingPayment){
+              const raw=window.prompt("مبلغ دریافتی به واحد خرد "+i.currency+" را وارد کنید:",String(i.outstanding_minor));
+              if(raw===null)return;
+              if(!/^\\d+$/.test(raw)||Number(raw)<=0||Number(raw)>i.outstanding_minor){window.alert("مبلغ باید عدد صحیح مثبت و حداکثر برابر مانده فاکتور باشد.");return;}
+              const reference=window.prompt("شناسه/مرجع بانکی پرداخت را وارد کنید:");
+              if(!reference||!reference.trim())return;
+              pendingPayment={payment_id:"PAY-"+crypto.randomUUID().replaceAll("-",""),invoice_id:i.invoice_id,amount_minor:Number(raw),payment_reference:reference.trim(),idempotency_key:"PAYKEY-"+crypto.randomUUID().replaceAll("-","")};
+            }else if(!window.confirm("تلاش مجدد با همان شناسه و مشخصات پرداخت قبلی انجام شود؟\nمبلغ: "+amount(pendingPayment.amount_minor,i.currency)+"\nمرجع: "+pendingPayment.payment_reference))return;
+            if(!window.confirm("دریافت "+amount(pendingPayment.amount_minor,i.currency)+" برای فاکتور "+i.invoice_number+" ثبت شود؟"))return;
             pay.disabled=true;
             try{
-              await api("/business/payments",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({payment_id:"PAY-"+crypto.randomUUID().replaceAll("-",""),invoice_id:i.invoice_id,amount_minor:Number(raw),payment_reference:reference.trim(),idempotency_key:"PAYKEY-"+crypto.randomUUID().replaceAll("-","")})});
+              await api("/business/payments",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(pendingPayment)});
+              pendingPayment=null;
               await loadDashboard();await showCustomer(customerId,name);
-            }catch(error){window.alert("ثبت پرداخت انجام نشد: "+error.message);pay.disabled=false;}
+            }catch(error){window.alert("ثبت پرداخت تأیید نشد. برای جلوگیری از ثبت تکراری، تلاش بعدی با همان شناسه انجام می‌شود. جزئیات: "+error.message);pay.textContent="تلاش مجدد پرداخت";pay.disabled=false;}
           });
           operation.append(pay);
         }else operation.textContent="—";
