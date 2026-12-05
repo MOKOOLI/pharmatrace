@@ -206,3 +206,14 @@ MIT
 
 ### Live executive overview
 After organization sign-in, the workspace queries the existing quality command center, procurement decision engine, receivables aging, and profitability APIs independently. The cards are role-aware: forbidden modules remain unavailable rather than showing zero. Finance values are not combined across currencies; profitability only counts products with comparable same-currency cost evidence. Procurement suggestions do not create orders, and customer-reported recall dispositions are not treated as verified physical outcomes.
+
+
+### Sales & Finance Command Center
+- Add a dedicated Persian RTL commercial dashboard at `/commercial/dashboard`, linked from the organization workspace.
+- Add a tenant-scoped, read-only `GET /business/sales/command-center` endpoint protected by `sales:read`; it reports customer counts, order status counts, currency-separated ordered value and fulfilled revenue, plus the 50 most recent orders.
+- The sales snapshot defines revenue as fulfilled units multiplied by sales-order line prices; it does not represent paid invoices or cash receipts.
+- The dashboard independently loads sales, receivables aging and profitability APIs, so role-specific permission failures in one section do not fabricate values in another.
+- Show invoice aging buckets and outstanding amounts by currency without FX conversion; show gross margin only where cost coverage and currency comparability are complete.
+- Add order detail and customer statement drill-down using existing tenant-scoped read endpoints. No new order, invoice or payment writes are initiated by the dashboard.
+- Add restrictive CSP and `Cache-Control: no-store` for commercial dashboard assets, plus tests for asset security headers, workspace navigation, sales summary semantics, tenant isolation and permission enforcement.
+- Financial values are displayed in the stored minor currency units, explicitly labelled; this dashboard is operational reporting, not statutory accounting or a general ledger.
