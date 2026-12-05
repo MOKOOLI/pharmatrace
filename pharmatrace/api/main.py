@@ -48,7 +48,7 @@ async def _business(_: Request, exc: BusinessError):
 async def security_headers(request: Request, call_next):
     resp = await call_next(request)
     csp = "default-src 'none'; frame-ancestors 'none'"
-    if request.url.path in {"/portal/recalls", "/workspace"} or request.url.path.startswith(("/quality/", "/procurement/", "/workspace/")):
+    if request.url.path in {"/portal/recalls", "/workspace"} or request.url.path.startswith(("/quality/", "/procurement/", "/workspace/", "/commercial/")):
         csp = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
     resp.headers.update({
         "X-Content-Type-Options": "nosniff",
@@ -435,6 +435,11 @@ def get_sales_order(order_id: str, c: dict = Depends(claims)):
     return sales.sales_order(c, c["org"], order_id)
 
 
+@app.get("/business/sales/command-center")
+def sales_command_center(c: dict = Depends(claims)):
+    return sales.command_center(c, c["org"])
+
+
 @app.post("/business/recalls", status_code=201)
 def create_recall(body: RecallIn, c: dict = Depends(claims)):
     quality.create_recall(c, c["org"], body.recall_id, body.batch_ids, body.reason, body.severity)
@@ -627,6 +632,21 @@ def procurement_dashboard_script():
 @app.get("/procurement/dashboard.css", include_in_schema=False)
 def procurement_dashboard_styles():
     return FileResponse(_PORTAL_ASSETS / "procurement-dashboard.css", media_type="text/css")
+
+
+@app.get("/commercial/dashboard", include_in_schema=False)
+def commercial_dashboard_page():
+    return FileResponse(_PORTAL_ASSETS / "commercial-dashboard.html", media_type="text/html")
+
+
+@app.get("/commercial/dashboard.js", include_in_schema=False)
+def commercial_dashboard_script():
+    return FileResponse(_PORTAL_ASSETS / "commercial-dashboard.js", media_type="application/javascript")
+
+
+@app.get("/commercial/dashboard.css", include_in_schema=False)
+def commercial_dashboard_styles():
+    return FileResponse(_PORTAL_ASSETS / "commercial-dashboard.css", media_type="text/css")
 
 
 @app.get("/portal/recalls", include_in_schema=False)
