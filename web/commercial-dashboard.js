@@ -153,7 +153,33 @@
       root.append(el("p","muted","وضعیت: "+(labels[data.status]||data.status)+" · ارز: "+data.currency));
       const table=el("table");const head=el("tr");["شناسه محصول","مقدار سفارش","تحویل‌شده","قیمت واحد خرد"].forEach(x=>head.append(el("th","",x)));table.append(head);
       (data.lines||[]).forEach(line=>{const tr=el("tr");[line.product_id,number(line.ordered_quantity),number(line.fulfilled_quantity),number(line.unit_price_minor)].forEach(x=>tr.append(el("td","",String(x))));table.append(tr);});root.append(table);
-      root.append(el("p","tiny muted","سوابق تحویل: "+number((data.fulfillments||[]).length)+" ردیف بچ. مقادیر از ثبت عملیات انبار دریافت شده‌اند."));
+      root.append(el("p","tiny muted","ثبت‌کننده: "+data.created_by+" · تأییدکننده: "+(data.approved_by||"هنوز تأیید نشده")+" · زمان ثبت: "+new Date(data.created_at*1000).toLocaleString("fa-IR")));
+      root.append(el("p","tiny muted","سوابق تحویل: "+number((data.fulfillments||[]).length)+" ردیف بچ. تأیید سفارش موجودی را رزرو نمی‌کند؛ موجودی قابل فروش و تخصیص بچ در مرحله تحویل توسط هسته انبار کنترل می‌شود."));
+      if(data.status==="draft"){
+        const approval=el("section","approval-review");
+        approval.append(el("h4","","بررسی و تأیید سفارش"));
+        approval.append(el("p","muted","تأیید فقط برای کاربر مجاز دیگری امکان‌پذیر است. هسته سامانه تأیید سفارش توسط ایجادکننده را رد می‌کند و سقف اعتبار را در لحظه تأیید کنترل می‌کند."));
+        try{
+          const credit=await api("/business/customers/"+encodeURIComponent(data.customer_id)+"/credit-position");
+          const creditLine=el("p","credit-position");
+          creditLine.textContent="وضعیت اعتبار مشتری · سقف: "+amount(credit.credit_limit_minor,credit.currency)+" · درگیری اعتبار: "+amount(credit.total_exposure_minor,credit.currency)+" · اعتبار باقی‌مانده: "+amount(credit.available_credit_minor,credit.currency);
+          approval.append(creditLine);
+          if(credit.over_limit)approval.append(el("p","warning-text","هشدار: میزان درگیری اعتبار از سقف تعیین‌شده بیشتر است."));
+        }catch(error){
+          approval.append(el("p","tiny muted",error.message.includes("credit terms are not configured")?"برای این مشتری شرایط اعتبار ثبت نشده است؛ کنترل نهایی اعتبار طبق تنظیمات هسته انجام می‌شود.":"وضعیت اعتبار قابل مشاهده نیست: "+error.message));
+        }
+        const approve=el("button","button primary","تأیید سفارش با کنترل مستقل");
+        approve.type="button";
+        approve.addEventListener("click",async()=>{
+          if(!window.confirm("سفارش "+orderId+" تأیید شود؟ این اقدام وضعیت سفارش را تغییر می‌دهد و در دفترکل حسابرسی ثبت خواهد شد. تأییدکننده باید شخصی غیر از ایجادکننده باشد."))return;
+          approve.disabled=true;approve.textContent="در حال بررسی و تأیید…";
+          try{
+            await api("/business/sales-orders/"+encodeURIComponent(orderId)+"/approve",{method:"POST"});
+            await loadSales();await showOrder(orderId);
+          }catch(error){approve.disabled=false;approve.textContent="تأیید سفارش با کنترل مستقل";window.alert("تأیید انجام نشد: "+error.message);}
+        });
+        approval.append(approve);root.append(approval);
+      }
       if(data.status==="fulfilled"){
         const action=el("button","button primary","صدور فاکتور برای این سفارش");
         action.type="button";
