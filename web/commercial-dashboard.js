@@ -136,14 +136,17 @@
         if(!window.confirm("شرایط اعتبار این مشتری به‌روزرسانی شود؟ تغییر در دفترکل حسابرسی ثبت خواهد شد."))return;
         saveCredit.disabled=true;
         try{
-          const position=await api("/business/customers/"+encodeURIComponent(customerId)+"/credit-position");
-          currency.value=position.currency;
           await api("/business/customers/"+encodeURIComponent(customerId)+"/credit-terms",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({credit_limit_minor:Number(creditLimit.value),payment_terms_days:Number(terms.value),currency:currency.value})});
           window.alert("شرایط اعتبار با موفقیت ذخیره شد.");
         }catch(error){window.alert("ذخیره شرایط اعتبار انجام نشد: "+error.message);}
         finally{saveCredit.disabled=false;}
       });
       root.append(credit);
+      api("/business/customers/"+encodeURIComponent(customerId)+"/credit-position").then(position=>{
+        creditLimit.value=String(position.credit_limit_minor);
+        terms.value=String(position.payment_terms_days);
+        currency.value=position.currency;
+      }).catch(()=>{});
       const table=el("table");const head=el("tr");["فاکتور","وضعیت","کل خرد","پرداخت‌شده خرد","مانده خرد","سررسید","عملیات"].forEach(x=>head.append(el("th","",x)));table.append(head);
       (data.invoices||[]).forEach(i=>{
         const tr=el("tr");[i.invoice_number,i.status,number(i.subtotal_minor),number(i.paid_minor),number(i.outstanding_minor),i.due_date].forEach(x=>tr.append(el("td","",String(x))));
