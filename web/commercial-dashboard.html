@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#08131c">
+  <title>PharmaTrace | Sales & Finance Command Center</title>
+  <link rel="stylesheet" href="/commercial/dashboard.css">
+  <script src="/commercial/dashboard.js" defer></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <a class="brand" href="/workspace"><span class="brand-mark">P</span><span>PHARMATRACE <small>COMMERCIAL INTELLIGENCE</small></span></a>
+      <nav class="top-actions">
+        <a class="module-link" href="/workspace">مرکز عملیات ↗</a>
+        <a class="module-link" href="/procurement/dashboard">تأمین و خرید ↗</a>
+        <a class="module-link" href="/quality/dashboard">کیفیت ↗</a>
+        <span class="live-dot"></span><span id="connection-label">اتصال برقرار نشده</span>
+        <button id="refresh" class="button subtle" disabled>به‌روزرسانی</button>
+        <button id="logout" class="button subtle" hidden>خروج</button>
+      </nav>
+    </header>
+    <section id="login-panel" class="login-panel">
+      <div class="eyebrow">SECURE ORGANIZATION ACCESS</div>
+      <h1>مرکز فرماندهی فروش و مالی</h1>
+      <p class="muted">نمای یکپارچه عملکرد تجاری، وضعیت سفارش‌ها، مطالبات و سودآوری. دسترسی هر بخش مستقل و مبتنی بر نقش است.</p>
+      <form id="login-form" class="login-form">
+        <label>شناسه سازمان<input name="org_id" autocomplete="organization" required maxlength="128" placeholder="مثلاً DIST-001"></label>
+        <label>نام کاربری<input name="username" autocomplete="username" required maxlength="128"></label>
+        <label>رمز عبور<input name="password" type="password" autocomplete="current-password" required maxlength="256"></label>
+        <button class="button primary" type="submit">ورود امن</button>
+        <p id="login-error" class="error" role="alert"></p>
+      </form>
+      <p class="tiny muted">اطلاعات فقط از APIهای سازمانی و با مجوزهای sales:read و finance:read دریافت می‌شوند.</p>
+    </section>
+    <section id="dashboard" hidden>
+      <div class="page-heading">
+        <div><div class="eyebrow">COMMERCIAL OPERATIONS / EXECUTIVE VIEW</div><h1>فروش و مالی <em>در یک نگاه</em></h1><p class="muted">عملکرد سفارش‌ها، وصول مطالبات و حاشیه سود مبتنی بر بهای تمام‌شده قابل مقایسه</p></div>
+        <div class="updated">آخرین دریافت <strong id="updated-at">—</strong></div>
+      </div>
+      <div id="global-error" class="error-banner" hidden role="alert"></div>
+      <section class="section-block">
+        <div class="section-heading"><div><div class="eyebrow">SALES PERFORMANCE</div><h2>عملکرد فروش</h2><p class="muted">فروش شناسایی‌شده بر مبنای مقدار تحویل‌شده است؛ نه وجه نقد وصول‌شده.</p></div><span id="sales-state" class="state-chip">در انتظار داده</span></div>
+        <div class="metrics">
+          <article class="metric"><span>مشتریان فعال</span><strong id="active-customers">—</strong><small id="customer-total">کل مشتریان: —</small></article>
+          <article class="metric"><span>کل سفارش‌ها</span><strong id="order-count">—</strong><small>در محدوده سازمان</small></article>
+          <article class="metric warning"><span>سفارش‌های باز</span><strong id="open-orders">—</strong><small>پیش‌نویس، تأییدشده یا تحویل جزئی</small></article>
+          <article class="metric good"><span>سفارش‌های تکمیل‌شده</span><strong id="fulfilled-orders">—</strong><small>تحویل کامل ثبت‌شده</small></article>
+        </div>
+        <div id="sales-currency" class="currency-strip"><div class="empty-state">داده فروش هنوز دریافت نشده است.</div></div>
+        <section class="panel workflow-hub">
+          <div class="panel-heading"><div><div class="eyebrow">CUSTOMER & ORDER OPERATIONS</div><h3>عملیات مشتری و سفارش</h3><p class="muted">ثبت مشتری و ایجاد سفارش پیش‌نویس؛ تأیید سفارش باید توسط کاربر دیگری انجام شود.</p></div><span class="state-chip">RBAC / AUDIT LOG</span></div>
+          <div class="workflow-grid">
+            <form id="customer-create-form" class="workflow-form">
+              <h4>ثبت مشتری جدید</h4>
+              <label>شناسه یکتا<input name="customer_id" required maxlength="80" placeholder="مثلاً CUST-1008"></label>
+              <label>نام حقوقی مشتری<input name="legal_name" required maxlength="200" placeholder="نام داروخانه، بیمارستان یا شرکت"></label>
+              <label>نوع مشتری<select name="customer_type"><option value="pharmacy">داروخانه</option><option value="wholesaler">عمده‌فروش</option><option value="hospital">بیمارستان</option><option value="clinic">کلینیک</option><option value="retailer">خرده‌فروش</option><option value="other">سایر</option></select></label>
+              <button class="button secondary" type="submit">ثبت مشتری</button>
+              <p id="customer-form-state" class="form-state" aria-live="polite"></p>
+            </form>
+            <form id="sales-order-create-form" class="workflow-form">
+              <h4>ایجاد سفارش فروش</h4>
+              <label>مشتری فعال<select name="customer_id" id="new-order-customer" required><option value="">ابتدا مشتری را بارگذاری کنید</option></select></label>
+              <label>محصول سازمان<select name="product_id" id="new-order-product" required><option value="">در انتظار فهرست محصولات</option></select></label>
+              <div class="inline-fields">
+                <label>تعداد<input name="quantity" type="number" min="1" max="1000000" step="1" required value="1"></label>
+                <label>قیمت واحد (واحد خرد)<input name="unit_price_minor" type="number" min="0" max="1000000000000" step="1" required value="0"></label>
+              </div>
+              <label>ارز سفارش<select name="currency"><option>EUR</option><option>USD</option><option>GBP</option><option>IRR</option><option>AED</option></select></label>
+              <button class="button primary" type="submit">ایجاد سفارش پیش‌نویس</button>
+              <p id="order-form-state" class="form-state" aria-live="polite">سفارش پس از ایجاد نیازمند تأیید مستقل است.</p>
+            </form>
+          </div>
+        </section>
+        <section class="panel">
+          <div class="panel-heading"><div><div class="eyebrow">ORDER REGISTER</div><h3>آخرین سفارش‌های فروش</h3></div><input id="order-search" type="search" placeholder="جست‌وجوی سفارش یا مشتری" aria-label="جست‌وجوی سفارش یا مشتری"></div>
+          <div class="table-wrap"><table><thead><tr><th>شناسه سفارش</th><th>مشتری</th><th>وضعیت</th><th>ارزش سفارش</th><th>ارزش تحویل‌شده</th><th>واحد تحویل</th><th>تاریخ ثبت</th></tr></thead><tbody id="order-rows"><tr><td colspan="7" class="empty-state">برای بارگذاری داده‌ها وارد شوید.</td></tr></tbody></table></div>
+          <p class="tiny muted">حداکثر ۵۰ سفارش اخیر. برای مشاهده اقلام و سوابق تحویل، یک ردیف را انتخاب کنید.</p>
+        </section>
+      </section>
+      <section class="section-block">
+        <div class="section-heading"><div><div class="eyebrow">FINANCE / ACCOUNTS RECEIVABLE</div><h2>مطالبات و وصول</h2><p class="muted">مانده فاکتورهای باز، سن مطالبات و تفکیک مستقل ارزها.</p></div><span id="finance-state" class="state-chip">در انتظار داده</span></div>
+        <div class="metrics finance-metrics">
+          <article class="metric"><span>فاکتورهای باز</span><strong id="open-invoices">—</strong><small>باز یا پرداخت جزئی</small></article>
+          <article class="metric warning"><span>فاکتور سررسیدگذشته</span><strong id="overdue-invoices">—</strong><small>بر اساس تاریخ روز گزارش</small></article>
+          <article class="metric danger"><span>مطالبات بیش از ۹۰ روز</span><strong id="over-90-invoices">—</strong><small>تعداد فاکتورهای این بازه</small></article>
+          <article class="metric"><span>ارزهای دارای مانده</span><strong id="currency-count">—</strong><small>بدون تبدیل یا جمع بین‌ارزی</small></article>
+        </div>
+        <div id="receivable-currency" class="currency-strip"><div class="empty-state">داده مطالبات هنوز دریافت نشده است.</div></div>
+        <section class="panel">
+          <div class="panel-heading"><div><div class="eyebrow">COLLECTION PRIORITY</div><h3>فاکتورهای نیازمند پیگیری</h3></div><select id="aging-filter" aria-label="فیلتر سن مطالبات"><option value="">همه فاکتورها</option><option value="overdue">فقط سررسیدگذشته</option><option value="over_90">بیش از ۹۰ روز</option><option value="1_30">۱ تا ۳۰ روز</option><option value="31_60">۳۱ تا ۶۰ روز</option><option value="61_90">۶۱ تا ۹۰ روز</option></select></div>
+          <div class="table-wrap"><table><thead><tr><th>شماره فاکتور</th><th>مشتری</th><th>مانده</th><th>ارز</th><th>سررسید</th><th>روز تأخیر</th><th>بازه</th></tr></thead><tbody id="invoice-rows"><tr><td colspan="7" class="empty-state">برای بارگذاری داده‌ها وارد شوید.</td></tr></tbody></table></div>
+        </section>
+      </section>
+      <section class="section-block">
+        <div class="section-heading"><div><div class="eyebrow">PROFITABILITY / COST EVIDENCE</div><h2>سودآوری تجاری</h2><p class="muted">حاشیه سود ناخالص فقط زمانی نمایش داده می‌شود که پوشش بهای خرید و ارز قابل مقایسه باشد.</p></div><span id="profit-state" class="state-chip">در انتظار داده</span></div>
+        <div class="metrics">
+          <article class="metric"><span>محصولات دارای فروش</span><strong id="profit-products">—</strong><small>بر اساس تحویل ثبت‌شده</small></article>
+          <article class="metric"><span>مشتریان دارای فروش</span><strong id="profit-customers">—</strong><small>در گزارش سودآوری</small></article>
+          <article class="metric good"><span>محصولات با حاشیه قابل مقایسه</span><strong id="comparable-products">—</strong><small>بهای خرید و فروش هم‌ارز</small></article>
+          <article class="metric warning"><span>اقلام بدون پوشش هزینه / FX</span><strong id="uncosted-products">—</strong><small>حاشیه سود برایشان پنهان می‌ماند</small></article>
+        </div>
+        <section class="panel">
+          <div class="panel-heading"><div><div class="eyebrow">PRODUCT CONTRIBUTION</div><h3>سودآوری به تفکیک محصول</h3></div></div>
+          <div class="table-wrap"><table><thead><tr><th>محصول</th><th>مقدار تحویل</th><th>درآمد ثبت‌شده</th><th>سود ناخالص</th><th>حاشیه سود</th><th>وضعیت هزینه</th></tr></thead><tbody id="profit-rows"><tr><td colspan="6" class="empty-state">برای بارگذاری داده‌ها وارد شوید.</td></tr></tbody></table></div>
+          <p id="profit-method" class="tiny muted">روش محاسبه پس از دریافت گزارش نمایش داده می‌شود.</p>
+        </section>
+      </section>
+      <section id="detail-panel" class="panel detail-panel" hidden>
+        <div class="panel-heading"><div><div class="eyebrow">COMMERCIAL RECORD DETAIL</div><h3 id="detail-title">جزئیات</h3></div><button id="close-detail" class="button subtle">بستن</button></div>
+        <div id="detail-content"></div>
+      </section>
+      <footer class="disclaimer">این داشبورد ابزار عملیاتی و مدیریتی است، نه دفتر کل قانونی. درآمد فروش بر اساس تحویل ثبت‌شده محاسبه می‌شود و معادل وجه وصول‌شده نیست. گزارش سود، سود ناخالص محدود به بهای خرید قابل ردیابی است و هزینه‌های سربار، مالیات، تخفیف و FX را پوشش نمی‌دهد.</footer>
+    </section>
+    <footer class="global-footer">PHARMATRACE <span>•</span> SECURE COMMERCIAL OPERATIONS</footer>
+  </main>
+</body>
+</html>

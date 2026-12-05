@@ -12,6 +12,8 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - name: Lint
         run: ruff check .
+      - name: JavaScript syntax
+        run: for file in web/*.js; do node --check "$file"; done
       - name: Unit + security tests
         run: pytest -q
       - name: SAST (bandit)
