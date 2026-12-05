@@ -16,6 +16,10 @@ def test_commercial_dashboard_assets_are_served_with_restrictive_headers():
     assert "/business/finance/aging" in script.text
     assert "/business/finance/profitability" in script.text
     assert "/business/sales-orders/" in script.text
+    assert "/approve" in script.text
+    assert "/credit-position" in script.text
+    assert "تأییدکننده باید شخصی غیر از ایجادکننده باشد" in script.text
+    assert "موجودی قابل فروش و تخصیص بچ" in script.text
     assert "/business/customers/" in script.text
     assert "/business/invoices" in script.text
     assert "/business/payments" in script.text
@@ -27,6 +31,7 @@ def test_commercial_dashboard_assets_are_served_with_restrictive_headers():
     assert "/business/sales-orders" in script.text
     assert "customer-create-form" in page.text
     assert "sales-order-create-form" in page.text
+    assert "تأیید سفارش باید توسط کاربر دیگری انجام شود" in page.text
     assert "تأیید سفارش باید توسط کاربر دیگری انجام شود" in page.text
     assert styles.status_code == 200
     for response in (page, script, styles):
