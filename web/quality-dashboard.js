@@ -23,7 +23,8 @@
   }
   async function login(event) {
     event.preventDefault(); $("login-error").textContent = "";
-    const formElement = event.currentTarget;\n    const form = new FormData(formElement);
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
     const payload = { org_id: String(form.get("org_id")).trim(), username: String(form.get("username")).trim(), password: String(form.get("password")) };
     try {
       const response = await fetch("/auth/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
