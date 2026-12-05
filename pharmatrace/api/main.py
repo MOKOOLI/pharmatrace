@@ -48,7 +48,7 @@ async def _business(_: Request, exc: BusinessError):
 async def security_headers(request: Request, call_next):
     resp = await call_next(request)
     csp = "default-src 'none'; frame-ancestors 'none'"
-    if request.url.path == "/portal/recalls" or request.url.path.startswith(("/quality/", "/procurement/")):
+    if request.url.path in {"/portal/recalls", "/workspace"} or request.url.path.startswith(("/quality/", "/procurement/", "/workspace/")):
         csp = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
     resp.headers.update({
         "X-Content-Type-Options": "nosniff",
@@ -582,6 +582,21 @@ def revoke_recall_portal_link(link_id: str, c: dict = Depends(claims)):
 
 
 _PORTAL_ASSETS = Path(__file__).resolve().parents[2] / "web"
+
+
+@app.get("/workspace", include_in_schema=False)
+def workspace_page():
+    return FileResponse(_PORTAL_ASSETS / "workspace.html", media_type="text/html")
+
+
+@app.get("/workspace/app.js", include_in_schema=False)
+def workspace_script():
+    return FileResponse(_PORTAL_ASSETS / "workspace.js", media_type="application/javascript")
+
+
+@app.get("/workspace/app.css", include_in_schema=False)
+def workspace_styles():
+    return FileResponse(_PORTAL_ASSETS / "workspace.css", media_type="text/css")
 
 
 @app.get("/quality/dashboard", include_in_schema=False)
