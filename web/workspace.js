@@ -39,8 +39,9 @@
   }
   $("login-form").addEventListener("submit", async (event) => {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const button = event.currentTarget.querySelector("button");
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
+    const button = formElement.querySelector("button");
     button.disabled = true;
     $("login-error").textContent = "";
     try {
@@ -61,7 +62,7 @@
     } catch (error) {
       $("login-error").textContent = error.message;
     } finally {
-      event.currentTarget.elements.password.value = "";
+      formElement.elements.password.value = "";
       button.disabled = false;
     }
   });
