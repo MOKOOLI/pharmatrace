@@ -45,6 +45,19 @@
         <div><div class="eyebrow"><span></span> ORGANIZATION CONTROL PLANE</div><h1>مرکز عملیات <em>PharmaTrace</em></h1><p>از اینجا به ماژول‌های تخصصی سازمان دسترسی پیدا کنید.</p></div>
         <div class="session-chip"><i></i><span>نشست سازمانی فعال</span><small>AUTHENTICATED SESSION</small></div>
       </div>
+      <section class="overview-section" aria-labelledby="overview-title">
+        <div class="section-heading">
+          <div><div class="module-label">LIVE ORGANIZATION INTELLIGENCE</div><h2 id="overview-title">نمای مدیریتی سازمان</h2><p>شاخص‌ها مستقیماً از سرویس‌های سازمان دریافت می‌شوند؛ دسترسی هر بخش تابع نقش حساب شماست.</p></div>
+          <button id="refresh-overview" class="button ghost">به‌روزرسانی داده‌ها ↻</button>
+        </div>
+        <div class="overview-grid">
+          <article class="overview-card"><div class="overview-top"><span>QUALITY / RECALL</span><i class="dot teal"></i></div><div class="overview-value" id="overview-open-recalls">—</div><div class="overview-label">فراخوان باز</div><div class="overview-meta" id="overview-quality-meta">در انتظار داده</div></article>
+          <article class="overview-card"><div class="overview-top"><span>PROCUREMENT / RISK</span><i class="dot blue"></i></div><div class="overview-value" id="overview-decisions">—</div><div class="overview-label">پیشنهادهای بازتأمین</div><div class="overview-meta" id="overview-procurement-meta">در انتظار داده</div></article>
+          <article class="overview-card"><div class="overview-top"><span>FINANCE / RECEIVABLES</span><i class="dot amber"></i></div><div class="overview-value" id="overview-invoices">—</div><div class="overview-label">فاکتور باز</div><div class="overview-meta" id="overview-finance-meta">در انتظار داده</div></article>
+          <article class="overview-card"><div class="overview-top"><span>COMMERCIAL / MARGIN</span><i class="dot violet"></i></div><div class="overview-value" id="overview-products">—</div><div class="overview-label">محصول دارای سابقه فروش</div><div class="overview-meta" id="overview-margin-meta">در انتظار داده</div></article>
+        </div>
+        <div id="overview-updated" class="overview-updated">هنوز داده‌ای دریافت نشده است</div>
+      </section>
       <div class="module-grid">
         <a class="module-card procurement" href="/procurement/dashboard">
           <div class="module-top"><span class="module-icon">↗</span><span class="module-index">01 / SUPPLY</span></div>
