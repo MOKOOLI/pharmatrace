@@ -440,6 +440,11 @@ def sales_command_center(c: dict = Depends(claims)):
     return sales.command_center(c, c["org"])
 
 
+@app.get("/business/sales/products")
+def sales_product_catalog(c: dict = Depends(claims)):
+    return {"products": sales.active_product_catalog(c, c["org"])}
+
+
 @app.post("/business/recalls", status_code=201)
 def create_recall(body: RecallIn, c: dict = Depends(claims)):
     quality.create_recall(c, c["org"], body.recall_id, body.batch_ids, body.reason, body.severity)
