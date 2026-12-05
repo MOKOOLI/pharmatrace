@@ -179,5 +179,29 @@ class TestSalesCore(unittest.TestCase):
             self.sales.register_customer(other, "DIST-SALES", "CUST-OTHER", "Other Pharmacy")
 
 
+    def test_command_center_reports_orders_customers_and_fulfilled_revenue(self):
+        self._approved_order("SO-COMMERCIAL", 3)
+        before = self.sales.command_center(self.actor, "DIST-SALES")
+        self.assertEqual(before["customer_count"], 1)
+        self.assertEqual(before["active_customer_count"], 1)
+        self.assertEqual(before["orders_by_status"], {"approved": 1})
+        self.assertEqual(before["sales_by_currency"][0]["fulfilled_revenue_minor"], 0)
+        self.sales.fulfill_sales_order(
+            self.actor, "DIST-SALES", "SO-COMMERCIAL", "WH-S", "commercial-fulfil-1"
+        )
+        after = self.sales.command_center(self.actor, "DIST-SALES")
+        self.assertEqual(after["orders_by_status"], {"fulfilled": 1})
+        self.assertEqual(after["sales_by_currency"][0]["fulfilled_revenue_minor"], 960)
+        self.assertEqual(after["recent_orders"][0]["fulfilled_units"], 3)
+        self.assertIn("not invoices paid", after["revenue_definition"])
+
+    def test_command_center_is_tenant_scoped_and_permission_guarded(self):
+        from pharmatrace.core.security import AuthError
+        with self.assertRaises(AuthError):
+            self.sales.command_center(self.actor, "OTHER-ORG")
+        with self.assertRaises(AuthError):
+            self.sales.command_center(self.quality, "DIST-SALES")
+
+
 if __name__ == "__main__":
     unittest.main()
