@@ -10,3 +10,17 @@
 .workflow-form .button{grid-column:1/-1;justify-self:start}
 .detail-panel .button{margin:8px 0}
 @media(max-width:650px){.workflow-form{grid-template-columns:1fr}.workflow-form h4,.workflow-form .button{grid-column:1}}
+
+
+/* Customer and sales-order creation workspace */
+.workflow-hub{margin:18px 0 22px}
+.workflow-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.workflow-grid .workflow-form{display:grid;grid-template-columns:1fr;gap:12px;margin:0;padding:18px;border:1px solid var(--line);border-radius:14px;background:rgba(13,31,43,.56);min-width:0}
+.workflow-form label{display:grid;gap:6px;color:var(--muted);font-size:12px}
+.workflow-form input,.workflow-form select{box-sizing:border-box;min-width:0;width:100%;padding:11px 12px;border:1px solid var(--line);border-radius:9px;background:#0a1923;color:var(--text);font:inherit}
+.workflow-form h4{margin:0;color:var(--text);font-size:14px}
+.workflow-form .button{justify-self:start}
+.form-state{grid-column:1/-1;margin:0;min-height:20px;color:var(--muted);font-size:12px;line-height:1.7}
+.inline-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+@media(max-width:760px){.workflow-grid{grid-template-columns:1fr}}
+@media(max-width:420px){.inline-fields{grid-template-columns:1fr}}
