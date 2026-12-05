@@ -37,6 +37,52 @@
       $("api-status").classList.add("offline");
     }
   }
+  const fmt = (value) => Number(value || 0).toLocaleString("fa-IR");
+  function tile(valueId, metaId, value, meta) {
+    $(valueId).textContent = value;
+    $(metaId).textContent = meta;
+  }
+  async function overviewRequest(path) {
+    try {
+      const response = await api(path, { cache: "no-store" });
+      return { data: await response.json() };
+    } catch (error) {
+      return { error: error.message };
+    }
+  }
+  async function loadOverview() {
+    const ids = ["overview-open-recalls","overview-decisions","overview-invoices","overview-products"];
+    const metas = ["overview-quality-meta","overview-procurement-meta","overview-finance-meta","overview-margin-meta"];
+    ids.forEach((id) => { $(id).textContent = "…"; });
+    metas.forEach((id) => { $(id).textContent = "در حال دریافت اطلاعات"; });
+    const [quality, procurement, finance, profitability] = await Promise.all([
+      overviewRequest("/business/quality/command-center"),
+      overviewRequest("/business/procurement/decision-engine"),
+      overviewRequest("/business/finance/aging"),
+      overviewRequest("/business/finance/profitability")
+    ]);
+    if (quality.data) {
+      const totals = quality.data.totals || {};
+      tile("overview-open-recalls","overview-quality-meta",fmt(totals.recalls_open),fmt(totals.critical_open) + " بحرانی · " + fmt(totals.pending_customer_batches) + " پاسخ در انتظار");
+    } else tile("overview-open-recalls","overview-quality-meta","—",quality.error.includes("403") || quality.error.includes("permission") ? "دسترسی این بخش برای نقش شما فعال نیست" : "داده کیفیت در دسترس نیست");
+    if (procurement.data) {
+      const decisions = procurement.data.decisions || [];
+      tile("overview-decisions","overview-procurement-meta",fmt(procurement.data.decision_count),fmt(decisions.length) + " تصمیم مبتنی بر داده · بدون ایجاد خودکار سفارش");
+    } else tile("overview-decisions","overview-procurement-meta","—",procurement.error.includes("403") || procurement.error.includes("permission") ? "دسترسی این بخش برای نقش شما فعال نیست" : "داده تأمین در دسترس نیست");
+    if (finance.data) {
+      const invoices = finance.data.invoices || [];
+      const overdue = invoices.filter((item) => Number(item.days_overdue || 0) > 0).length;
+      const currencies = Object.keys(finance.data.totals_by_currency || {}).length;
+      tile("overview-invoices","overview-finance-meta",fmt(invoices.length),fmt(overdue) + " سررسیدگذشته · " + fmt(currencies) + " ارز مجزا");
+    } else tile("overview-invoices","overview-finance-meta","—",finance.error.includes("403") || finance.error.includes("permission") ? "دسترسی این بخش برای نقش شما فعال نیست" : "داده مالی در دسترس نیست");
+    if (profitability.data) {
+      const products = profitability.data.by_product || [];
+      const comparable = products.filter((item) => item.margin_comparable === true).length;
+      tile("overview-products","overview-margin-meta",fmt(products.length),fmt(comparable) + " محصول با حاشیه سود قابل مقایسه · بدون تبدیل ارز");
+    } else tile("overview-products","overview-margin-meta","—",profitability.error.includes("403") || profitability.error.includes("permission") ? "دسترسی این بخش برای نقش شما فعال نیست" : "داده سودآوری در دسترس نیست");
+    $("overview-updated").textContent = "آخرین دریافت: " + new Date().toLocaleString("fa-IR");
+  }
+  $("refresh-overview").addEventListener("click", loadOverview);
   $("login-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const formElement = event.currentTarget;
@@ -59,6 +105,7 @@
       state.token = data.access_token;
       sessionStorage.setItem("pharmatrace_token", state.token);
       setSession(true);
+      await loadOverview();
     } catch (error) {
       $("login-error").textContent = error.message;
     } finally {
@@ -108,5 +155,5 @@
     }
   });
   checkHealth();
-  if (state.token) setSession(true);
+  if (state.token) { setSession(true); loadOverview(); }
 })();
