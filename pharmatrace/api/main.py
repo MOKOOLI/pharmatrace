@@ -57,7 +57,7 @@ async def security_headers(request: Request, call_next):
         "Content-Security-Policy": csp,
         "Strict-Transport-Security": "max-age=63072000; includeSubDomains",
     })
-    if request.url.path == "/portal/recalls" or request.url.path.startswith(("/quality/", "/procurement/")):
+    if request.url.path in {"/portal/recalls", "/workspace"} or request.url.path.startswith(("/quality/", "/procurement/", "/workspace/")):
         resp.headers["Cache-Control"] = "no-store"
     return resp
 
