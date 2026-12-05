@@ -1,7 +1,7 @@
 (() => {
   "use strict";
   const $ = (id) => document.getElementById(id);
-  const state = { token: sessionStorage.getItem("pharmatrace_token") || "", orders: [], invoices: [], profitability: null };
+  const state = { token: sessionStorage.getItem("pharmatrace_token") || "", orders: [], invoices: [], profitability: null, customers: [], products: [] };
   const labels = { draft:"پیش‌نویس", approved:"تأییدشده", partially_fulfilled:"تحویل جزئی", fulfilled:"تحویل کامل", cancelled:"لغوشده", current:"سررسید جاری", "1_30":"۱ تا ۳۰ روز", "31_60":"۳۱ تا ۶۰ روز", "61_90":"۶۱ تا ۹۰ روز", over_90:"بیش از ۹۰ روز" };
   const number = (v) => Number(v || 0).toLocaleString("fa-IR");
   const el = (tag, cls, value) => { const node=document.createElement(tag); if(cls) node.className=cls; if(value!==undefined) node.textContent=value; return node; };
@@ -22,7 +22,7 @@
     finally{const password=formElement.elements.password;if(password)password.value="";}
   }
   function setAuthenticated(on){$("login-panel").hidden=on;$("dashboard").hidden=!on;$("refresh").disabled=!on;$("logout").hidden=!on;$("connection-label").textContent=on?"نشست سازمانی فعال":"اتصال برقرار نشده";}
-  function logout(){state.token="";sessionStorage.removeItem("pharmatrace_token");setAuthenticated(false);}
+  function logout(){state.token="";state.customers=[];state.products=[];state.orders=[];sessionStorage.removeItem("pharmatrace_token");setAuthenticated(false);}
   function renderCurrencyCards(target,items,field,label){
     const root=$(target);root.replaceChildren();
     if(!items||!items.length){root.append(el("div","empty-state","برای این بخش داده‌ای ثبت نشده است."));return;}
@@ -38,9 +38,65 @@
       tr.addEventListener("click",()=>showOrder(o.order_id));tr.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();showOrder(o.order_id);}});body.append(tr);
     });
   }
+  function populateCustomerOptions(){
+    const select=$("new-order-customer"),current=select.value;select.replaceChildren();
+    const placeholder=el("option","","انتخاب مشتری فعال");placeholder.value="";select.append(placeholder);
+    state.customers.filter(x=>x.active).forEach(customer=>{
+      const option=el("option","",customer.legal_name+" · "+customer.customer_id);option.value=customer.customer_id;select.append(option);
+    });
+    if(state.customers.some(x=>x.customer_id===current&&x.active))select.value=current;
+  }
+  function populateProductOptions(){
+    const select=$("new-order-product"),current=select.value;select.replaceChildren();
+    const placeholder=el("option","",state.products.length?"انتخاب محصول":"محصول فعالی در دسترس نیست");placeholder.value="";select.append(placeholder);
+    state.products.forEach(product=>{
+      const details=[product.strength,product.dosage_form,product.gtin].filter(Boolean).join(" · ");
+      const option=el("option","",product.name+" · "+details);option.value=product.product_id;select.append(option);
+    });
+    if(state.products.some(x=>x.product_id===current))select.value=current;
+  }
+  async function loadProductCatalog(){
+    const stateNode=$("order-form-state");
+    try{
+      const data=await api("/business/sales/products");state.products=data.products||[];populateProductOptions();
+      stateNode.textContent=state.products.length?"فهرست محصولات فعال بارگذاری شد. قیمت‌ها باید به واحد خرد و با ارز انتخابی وارد شوند.":"محصول فعالی برای ثبت سفارش وجود ندارد.";
+    }catch(error){
+      state.products=[];populateProductOptions();
+      stateNode.textContent="فهرست محصول در دسترس نیست: "+error.message;
+    }
+  }
+  async function createCustomer(event){
+    event.preventDefault();const form=event.currentTarget,data=new FormData(form),status=$("customer-form-state");
+    const payload={customer_id:String(data.get("customer_id")).trim(),legal_name:String(data.get("legal_name")).trim(),customer_type:String(data.get("customer_type"))};
+    if(!window.confirm("مشتری «"+payload.legal_name+"» در سازمان فعلی ثبت شود؟ این عملیات در دفترکل حسابرسی ثبت می‌شود."))return;
+    const button=form.querySelector('button[type="submit"]');button.disabled=true;status.textContent="در حال ثبت…";
+    try{
+      await api("/business/customers",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+      status.textContent="مشتری با موفقیت ثبت شد.";form.reset();await loadSales();
+    }catch(error){status.textContent="ثبت مشتری انجام نشد: "+error.message;}
+    finally{button.disabled=false;}
+  }
+  async function createSalesOrder(event){
+    event.preventDefault();const form=event.currentTarget,data=new FormData(form),status=$("order-form-state");
+    const customerId=String(data.get("customer_id")),productId=String(data.get("product_id"));
+    const quantity=Number(data.get("quantity")),unitPrice=Number(data.get("unit_price_minor")),currency=String(data.get("currency"));
+    if(!customerId||!productId||!Number.isSafeInteger(quantity)||quantity<1||!Number.isSafeInteger(unitPrice)||unitPrice<0){status.textContent="مشتری، محصول، تعداد و قیمت معتبر را انتخاب کنید.";return;}
+    const customer=state.customers.find(x=>x.customer_id===customerId),product=state.products.find(x=>x.product_id===productId);
+    if(!customer||!product){status.textContent="مشتری یا محصول انتخاب‌شده دیگر در فهرست فعال نیست؛ فهرست را تازه‌سازی کنید.";return;}
+    const orderId="SO-"+crypto.randomUUID().replaceAll("-","").toUpperCase();
+    const payload={order_id:orderId,customer_id:customerId,currency,lines:[{product_id:productId,quantity,unit_price_minor:unitPrice}]};
+    if(!window.confirm("سفارش پیش‌نویس برای "+customer.legal_name+" ایجاد شود؟\nمحصول: "+product.name+"\nتعداد: "+number(quantity)+"\nقیمت واحد: "+amount(unitPrice,currency)+"\nپس از ثبت، تأیید آن باید توسط کاربر دیگری انجام شود."))return;
+    const button=form.querySelector('button[type="submit"]');button.disabled=true;status.textContent="در حال ایجاد سفارش…";
+    try{
+      await api("/business/sales-orders",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+      status.textContent="سفارش "+orderId+" به‌صورت پیش‌نویس ایجاد شد؛ هنوز تأیید یا ارسال نشده است.";
+      await loadSales();const created=state.orders.find(x=>x.order_id===orderId);if(created)await showOrder(orderId);
+    }catch(error){status.textContent="ایجاد سفارش انجام نشد: "+error.message;}
+    finally{button.disabled=false;}
+  }
   async function loadSales(){
     try{
-      const data=await api("/business/sales/command-center");state.orders=data.recent_orders||[];
+      const data=await api("/business/sales/command-center");state.orders=data.recent_orders||[];state.customers=data.customers||[];populateCustomerOptions();
       $("active-customers").textContent=number(data.active_customer_count);$("customer-total").textContent="کل مشتریان: "+number(data.customer_count);
       $("order-count").textContent=number(data.order_count);
       const statuses=data.orders_by_status||{};$("open-orders").textContent=number((statuses.draft||0)+(statuses.approved||0)+(statuses.partially_fulfilled||0));$("fulfilled-orders").textContent=number(statuses.fulfilled||0);
@@ -183,8 +239,10 @@
     await Promise.all([loadSales(),loadFinance(),loadProfitability()]);
     $("updated-at").textContent=new Date().toLocaleString("fa-IR");$("refresh").disabled=false;
   }
-  $("login-form").addEventListener("submit",login);$("refresh").addEventListener("click",loadDashboard);$("logout").addEventListener("click",logout);
+  $("login-form").addEventListener("submit",login);$("refresh").addEventListener("click",async()=>{await loadDashboard();await loadProductCatalog();});$("logout").addEventListener("click",logout);
+  $("customer-create-form").addEventListener("submit",createCustomer);
+  $("sales-order-create-form").addEventListener("submit",createSalesOrder);
   $("order-search").addEventListener("input",renderOrders);$("aging-filter").addEventListener("change",renderInvoices);
   $("close-detail").addEventListener("click",()=>{$("detail-panel").hidden=true;});
-  if(state.token){setAuthenticated(true);loadDashboard();}else setAuthenticated(false);
+  if(state.token){setAuthenticated(true);loadDashboard();loadProductCatalog();}else setAuthenticated(false);
 })();
