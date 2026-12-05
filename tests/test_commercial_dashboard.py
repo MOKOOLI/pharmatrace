@@ -22,6 +22,12 @@ def test_commercial_dashboard_assets_are_served_with_restrictive_headers():
     assert "/credit-terms" in script.text
     assert "idempotency_key" in script.text
     assert "فاکتور برای سفارش تحویل‌شده" in script.text
+    assert "/business/sales/products" in script.text
+    assert "/business/customers" in script.text
+    assert "/business/sales-orders" in script.text
+    assert "customer-create-form" in page.text
+    assert "sales-order-create-form" in page.text
+    assert "تأیید سفارش باید توسط کاربر دیگری انجام شود" in page.text
     assert styles.status_code == 200
     for response in (page, script, styles):
         assert response.headers["cache-control"] == "no-store"
