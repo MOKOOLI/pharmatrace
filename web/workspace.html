@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#07121c">
+  <title>PharmaTrace | Operations Workspace</title>
+  <link rel="stylesheet" href="/workspace/app.css">
+  <script src="/workspace/app.js" defer></script>
+</head>
+<body>
+  <div class="ambient ambient-a"></div><div class="ambient ambient-b"></div>
+  <main class="shell">
+    <header class="topbar">
+      <a class="brand" href="/workspace" aria-label="PharmaTrace workspace">
+        <span class="brand-mark"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3 27 9.3v13.4L16 29 5 22.7V9.3L16 3Z"/><path d="M16 9v14M9.8 12.5l12.4 7M22.2 12.5l-12.4 7"/></svg></span>
+        <span class="brand-name">PHARMATRACE <small>INTELLIGENCE PLATFORM</small></span>
+      </a>
+      <div class="top-meta"><span class="secure"><i></i> محیط سازمانی امن</span><span id="api-status" class="api-status">در حال بررسی اتصال…</span><button id="logout" class="button ghost" hidden>خروج</button></div>
+    </header>
+    <section id="login-panel" class="login-layout">
+      <div class="intro">
+        <div class="eyebrow"><span></span> PHARMACEUTICAL OPERATIONS / CONTROL PLANE</div>
+        <h1>زنجیره تأمین دارو،<br><em>شفاف و قابل اعتماد.</em></h1>
+        <p>یک نمای یکپارچه برای مدیریت تأمین، کیفیت، رهگیری و پاسخ‌گویی در زنجیره دارویی.</p>
+        <div class="trust-row"><span>01 / TRACEABILITY</span><span>02 / QUALITY</span><span>03 / PROCUREMENT</span></div>
+      </div>
+      <section class="login-card">
+        <div class="card-kicker">SECURE WORKSPACE ACCESS</div>
+        <h2>ورود به سازمان</h2>
+        <p>برای دسترسی به ابزارهای عملیاتی، اطلاعات حساب سازمانی را وارد کنید.</p>
+        <form id="login-form">
+          <label>شناسه سازمان<input name="org_id" autocomplete="organization" required maxlength="128" placeholder="مثلاً PHARMA-001"></label>
+          <label>نام کاربری<input name="username" autocomplete="username" required maxlength="128"></label>
+          <label>رمز عبور<input name="password" type="password" autocomplete="current-password" required maxlength="256"></label>
+          <button class="button primary" type="submit"><span>ورود امن به فضای کاری</span><b>←</b></button>
+          <div id="login-error" class="error" role="alert"></div>
+        </form>
+        <div class="card-foot"><span class="lock">▣</span> نشست امن سازمانی · دسترسی مبتنی بر نقش</div>
+      </section>
+    </section>
+    <section id="workspace" hidden>
+      <div class="welcome-row">
+        <div><div class="eyebrow"><span></span> ORGANIZATION CONTROL PLANE</div><h1>مرکز عملیات <em>PharmaTrace</em></h1><p>از اینجا به ماژول‌های تخصصی سازمان دسترسی پیدا کنید.</p></div>
+        <div class="session-chip"><i></i><span>نشست سازمانی فعال</span><small>AUTHENTICATED SESSION</small></div>
+      </div>
+      <div class="module-grid">
+        <a class="module-card procurement" href="/procurement/dashboard">
+          <div class="module-top"><span class="module-icon">↗</span><span class="module-index">01 / SUPPLY</span></div>
+          <div><div class="module-label">PROCUREMENT INTELLIGENCE</div><h2>هوشمندی تأمین و خرید</h2><p>ارزیابی تأمین‌کنندگان، سفارش خرید، RFQ، ریسک کمبود و تمرکز تأمین.</p></div>
+          <div class="module-bottom"><span>ورود به ماژول</span><b>←</b></div>
+        </a>
+        <a class="module-card quality" href="/quality/dashboard">
+          <div class="module-top"><span class="module-icon">⌁</span><span class="module-index">02 / QUALITY</span></div>
+          <div><div class="module-label">QUALITY & RECALL COMMAND</div><h2>مرکز فرماندهی کیفیت</h2><p>مدیریت فراخوان، ردیابی بچ‌های متأثر، پاسخ مشتریان و گزارش تطبیق.</p></div>
+          <div class="module-bottom"><span>ورود به ماژول</span><b>←</b></div>
+        </a>
+        <article class="module-card verification">
+          <div class="module-top"><span class="module-icon">⌕</span><span class="module-index">03 / PUBLIC TRUST</span></div>
+          <div><div class="module-label">MEDICINE AUTHENTICITY</div><h2>استعلام اصالت دارو</h2><p>شناسه روی بسته‌بندی را بررسی کنید؛ پاسخ از سرویس عمومی رهگیری دریافت می‌شود.</p></div>
+          <form id="verify-form" class="verify-form"><input name="uid" required maxlength="64" placeholder="شناسه یکتای روی بسته"><button class="button secondary" type="submit">بررسی اصالت</button></form>
+          <div id="verify-result" class="result" aria-live="polite"></div>
+        </article>
+      </div>
+      <section class="integrity-panel">
+        <div class="integrity-copy"><div class="module-label">AUDIT & TRUST LAYER</div><h2>سلامت دفترکل رویدادها</h2><p>یکپارچگی زنجیره هش سوابق ثبت‌شده را بررسی کنید. این بررسی صحت محتوای ثبت‌شده را می‌سنجد، نه درستی مستقل رویدادهای دنیای واقعی را.</p></div>
+        <div class="integrity-action"><div id="ledger-result" class="ledger-result">هنوز بررسی نشده</div><button id="verify-ledger" class="button secondary">اجرای بررسی یکپارچگی <b>←</b></button></div>
+      </section>
+      <div class="workspace-note"><span>i</span> شاخص‌های عملیاتی فقط در ماژول‌های متصل و بر اساس داده‌های سازمان شما نمایش داده می‌شوند؛ این صفحه عمداً از اعداد نمونه یا KPI ساختگی استفاده نمی‌کند.</div>
+    </section>
+    <footer class="footer"><span>PHARMATRACE</span><span>SECURE PHARMACEUTICAL OPERATIONS</span><span>© 2026</span></footer>
+  </main>
+</body>
+</html>
