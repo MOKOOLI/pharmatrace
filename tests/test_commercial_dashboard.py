@@ -1,0 +1,33 @@
+from fastapi.testclient import TestClient
+
+from pharmatrace.api.main import app
+
+
+def test_commercial_dashboard_assets_are_served_with_restrictive_headers():
+    client = TestClient(app)
+    page = client.get("/commercial/dashboard")
+    script = client.get("/commercial/dashboard.js")
+    styles = client.get("/commercial/dashboard.css")
+
+    assert page.status_code == 200
+    assert "مرکز فرماندهی فروش و مالی" in page.text
+    assert script.status_code == 200
+    assert "/business/sales/command-center" in script.text
+    assert "/business/finance/aging" in script.text
+    assert "/business/finance/profitability" in script.text
+    assert "/business/sales-orders/" in script.text
+    assert "/business/customers/" in script.text
+    assert styles.status_code == 200
+    for response in (page, script, styles):
+        assert response.headers["cache-control"] == "no-store"
+        assert "default-src 'none'" in response.headers["content-security-policy"]
+        assert "script-src 'self'" in response.headers["content-security-policy"]
+        assert response.headers["x-content-type-options"] == "nosniff"
+
+
+def test_workspace_links_to_commercial_dashboard():
+    client = TestClient(app)
+    page = client.get("/workspace")
+    assert page.status_code == 200
+    assert 'href="/commercial/dashboard"' in page.text
+    assert "مرکز فرماندهی فروش و مالی" in page.text
