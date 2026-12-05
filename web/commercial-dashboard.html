@@ -50,6 +50,31 @@
           <article class="metric good"><span>سفارش‌های تکمیل‌شده</span><strong id="fulfilled-orders">—</strong><small>تحویل کامل ثبت‌شده</small></article>
         </div>
         <div id="sales-currency" class="currency-strip"><div class="empty-state">داده فروش هنوز دریافت نشده است.</div></div>
+        <section class="panel workflow-hub">
+          <div class="panel-heading"><div><div class="eyebrow">CUSTOMER & ORDER OPERATIONS</div><h3>عملیات مشتری و سفارش</h3><p class="muted">ثبت مشتری و ایجاد سفارش پیش‌نویس؛ تأیید سفارش باید توسط کاربر دیگری انجام شود.</p></div><span class="state-chip">RBAC / AUDIT LOG</span></div>
+          <div class="workflow-grid">
+            <form id="customer-create-form" class="workflow-form">
+              <h4>ثبت مشتری جدید</h4>
+              <label>شناسه یکتا<input name="customer_id" required maxlength="80" placeholder="مثلاً CUST-1008"></label>
+              <label>نام حقوقی مشتری<input name="legal_name" required maxlength="200" placeholder="نام داروخانه، بیمارستان یا شرکت"></label>
+              <label>نوع مشتری<select name="customer_type"><option value="pharmacy">داروخانه</option><option value="wholesaler">عمده‌فروش</option><option value="hospital">بیمارستان</option><option value="clinic">کلینیک</option><option value="retailer">خرده‌فروش</option><option value="other">سایر</option></select></label>
+              <button class="button secondary" type="submit">ثبت مشتری</button>
+              <p id="customer-form-state" class="form-state" aria-live="polite"></p>
+            </form>
+            <form id="sales-order-create-form" class="workflow-form">
+              <h4>ایجاد سفارش فروش</h4>
+              <label>مشتری فعال<select name="customer_id" id="new-order-customer" required><option value="">ابتدا مشتری را بارگذاری کنید</option></select></label>
+              <label>محصول سازمان<select name="product_id" id="new-order-product" required><option value="">در انتظار فهرست محصولات</option></select></label>
+              <div class="inline-fields">
+                <label>تعداد<input name="quantity" type="number" min="1" max="1000000" step="1" required value="1"></label>
+                <label>قیمت واحد (واحد خرد)<input name="unit_price_minor" type="number" min="0" max="1000000000000" step="1" required value="0"></label>
+              </div>
+              <label>ارز سفارش<select name="currency"><option>EUR</option><option>USD</option><option>GBP</option><option>IRR</option><option>AED</option></select></label>
+              <button class="button primary" type="submit">ایجاد سفارش پیش‌نویس</button>
+              <p id="order-form-state" class="form-state" aria-live="polite">سفارش پس از ایجاد نیازمند تأیید مستقل است.</p>
+            </form>
+          </div>
+        </section>
         <section class="panel">
           <div class="panel-heading"><div><div class="eyebrow">ORDER REGISTER</div><h3>آخرین سفارش‌های فروش</h3></div><input id="order-search" type="search" placeholder="جست‌وجوی سفارش یا مشتری" aria-label="جست‌وجوی سفارش یا مشتری"></div>
           <div class="table-wrap"><table><thead><tr><th>شناسه سفارش</th><th>مشتری</th><th>وضعیت</th><th>ارزش سفارش</th><th>ارزش تحویل‌شده</th><th>واحد تحویل</th><th>تاریخ ثبت</th></tr></thead><tbody id="order-rows"><tr><td colspan="7" class="empty-state">برای بارگذاری داده‌ها وارد شوید.</td></tr></tbody></table></div>
