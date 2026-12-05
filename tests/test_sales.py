@@ -195,6 +195,20 @@ class TestSalesCore(unittest.TestCase):
         self.assertEqual(after["recent_orders"][0]["fulfilled_units"], 3)
         self.assertIn("not invoices paid", after["revenue_definition"])
 
+    def test_customer_directory_and_active_product_catalog_are_scoped(self):
+        self.sales.register_customer(self.actor, "DIST-SALES", "CUST-DIR", "Directory Pharmacy")
+        snapshot = self.sales.command_center(self.actor, "DIST-SALES")
+        self.assertEqual(snapshot["customers"][0]["customer_id"], "CUST-DIR")
+        self.assertEqual(snapshot["customers"][0]["legal_name"], "Directory Pharmacy")
+        products = self.sales.active_product_catalog(self.actor, "DIST-SALES")
+        self.assertEqual(len(products), 1)
+        self.assertEqual(products[0]["product_id"], "PROD-S")
+        self.assertEqual(products[0]["gtin"], "05012345678900")
+        with self.assertRaises(AuthError):
+            self.sales.active_product_catalog(self.quality, "DIST-SALES")
+        with self.assertRaises(AuthError):
+            self.sales.active_product_catalog(self.actor, "OTHER-ORG")
+
     def test_command_center_is_tenant_scoped_and_permission_guarded(self):
         from pharmatrace.core.security import AuthError
         with self.assertRaises(AuthError):
