@@ -1,0 +1,124 @@
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const state = { token: sessionStorage.getItem("pharmatrace_token") || "", orders: [], invoices: [], profitability: null };
+  const labels = { draft:"پیش‌نویس", approved:"تأییدشده", partially_fulfilled:"تحویل جزئی", fulfilled:"تحویل کامل", cancelled:"لغوشده", current:"سررسید جاری", "1_30":"۱ تا ۳۰ روز", "31_60":"۳۱ تا ۶۰ روز", "61_90":"۶۱ تا ۹۰ روز", over_90:"بیش از ۹۰ روز" };
+  const number = (v) => Number(v || 0).toLocaleString("fa-IR");
+  const el = (tag, cls, value) => { const node=document.createElement(tag); if(cls) node.className=cls; if(value!==undefined) node.textContent=value; return node; };
+  const amount = (minor,currency) => number(minor) + " " + currency + " خرد";
+  async function api(path, options={}) {
+    const response=await fetch(path,{...options,cache:"no-store",headers:{...(options.headers||{}),...(state.token?{Authorization:"Bearer "+state.token}:{})}});
+    if(!response.ok){let message="خطا در دریافت اطلاعات";try{const data=await response.json();message=data.detail||message;}catch(_){}if(response.status===401)throw new Error("نشست شما منقضی شده است؛ دوباره وارد شوید.");throw new Error(message);}
+    return response.json();
+  }
+  function statusPill(value){const key=String(value||"");const node=el("span","pill "+(key==="fulfilled"?"good":key==="cancelled"?"danger":key==="approved"?"info":"warning"),labels[key]||key||"نامشخص");return node;}
+  function showState(id,text,kind=""){const node=$(id);node.textContent=text;node.className="state-chip "+kind;}
+  async function login(event){
+    event.preventDefault();$("login-error").textContent="";
+    const formElement=event.currentTarget,form=new FormData(formElement);
+    const payload={org_id:String(form.get("org_id")).trim(),username:String(form.get("username")).trim(),password:String(form.get("password"))};
+    try{const response=await fetch("/auth/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});const data=await response.json();if(!response.ok)throw new Error(data.detail||"اطلاعات ورود صحیح نیست.");state.token=data.access_token;sessionStorage.setItem("pharmatrace_token",state.token);setAuthenticated(true);await loadDashboard();}
+    catch(error){$("login-error").textContent=error.message;}
+    finally{const password=formElement.elements.password;if(password)password.value="";}
+  }
+  function setAuthenticated(on){$("login-panel").hidden=on;$("dashboard").hidden=!on;$("refresh").disabled=!on;$("logout").hidden=!on;$("connection-label").textContent=on?"نشست سازمانی فعال":"اتصال برقرار نشده";}
+  function logout(){state.token="";sessionStorage.removeItem("pharmatrace_token");setAuthenticated(false);}
+  function renderCurrencyCards(target,items,field,label){
+    const root=$(target);root.replaceChildren();
+    if(!items||!items.length){root.append(el("div","empty-state","برای این بخش داده‌ای ثبت نشده است."));return;}
+    items.forEach(item=>{const card=el("article","currency-card");card.append(el("span","currency-code",item.currency),el("strong","",amount(item[field],item.currency)),el("small","",label));root.append(card);});
+  }
+  function renderOrders(){
+    const query=$("order-search").value.trim().toLocaleLowerCase(),body=$("order-rows");body.replaceChildren();
+    const filtered=state.orders.filter(o=>(o.order_id+" "+o.customer_name).toLocaleLowerCase().includes(query));
+    if(!filtered.length){const tr=el("tr");const td=el("td","empty-state","سفارشی مطابق جست‌وجو پیدا نشد.");td.colSpan=7;tr.append(td);body.append(tr);return;}
+    filtered.forEach(o=>{
+      const tr=el("tr","clickable-row");tr.tabIndex=0;tr.setAttribute("role","button");tr.append(el("td","mono",o.order_id),el("td","",o.customer_name));
+      const st=el("td");st.append(statusPill(o.status));tr.append(st,el("td","",amount(o.ordered_value_minor,o.currency)),el("td","",amount(o.fulfilled_revenue_minor,o.currency)),el("td","",number(o.fulfilled_units)+" / "+number(o.ordered_units)),el("td","",new Date(o.created_at*1000).toLocaleDateString("fa-IR")));
+      tr.addEventListener("click",()=>showOrder(o.order_id));tr.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();showOrder(o.order_id);}});body.append(tr);
+    });
+  }
+  async function loadSales(){
+    try{
+      const data=await api("/business/sales/command-center");state.orders=data.recent_orders||[];
+      $("active-customers").textContent=number(data.active_customer_count);$("customer-total").textContent="کل مشتریان: "+number(data.customer_count);
+      $("order-count").textContent=number(data.order_count);
+      const statuses=data.orders_by_status||{};$("open-orders").textContent=number((statuses.draft||0)+(statuses.approved||0)+(statuses.partially_fulfilled||0));$("fulfilled-orders").textContent=number(statuses.fulfilled||0);
+      renderCurrencyCards("sales-currency",data.sales_by_currency||[],"fulfilled_revenue_minor","درآمد مبتنی بر تحویل ثبت‌شده");
+      renderOrders();showState("sales-state","داده فروش به‌روز","good");
+    }catch(error){showState("sales-state","غیرقابل دسترس","warning");$("global-error").hidden=false;$("global-error").textContent="بخش فروش: "+error.message;if(error.message.includes("دوباره وارد شوید"))logout();}
+  }
+  function renderInvoices(){
+    const filter=$("aging-filter").value,body=$("invoice-rows");body.replaceChildren();
+    let rows=state.invoices;
+    if(filter==="overdue")rows=rows.filter(x=>x.days_overdue>0);else if(filter)rows=rows.filter(x=>x.aging_bucket===filter);
+    if(!rows.length){const tr=el("tr");const td=el("td","empty-state","فاکتوری در این فیلتر وجود ندارد.");td.colSpan=7;tr.append(td);body.append(tr);return;}
+    rows.forEach(x=>{
+      const tr=el("tr","clickable-row");tr.tabIndex=0;tr.setAttribute("role","button");
+      [el("td","mono",x.invoice_number),el("td","",x.customer_name),el("td","",amount(x.outstanding_minor,x.currency)),el("td","",x.currency),el("td","",x.due_date),el("td",x.days_overdue>0?"danger-text":"",number(x.days_overdue)),el("td","",labels[x.aging_bucket]||x.aging_bucket)].forEach(td=>tr.append(td));
+      tr.addEventListener("click",()=>showCustomer(x.customer_id,x.customer_name));tr.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();showCustomer(x.customer_id,x.customer_name);}});body.append(tr);
+    });
+  }
+  async function loadFinance(){
+    try{
+      const data=await api("/business/finance/aging");state.invoices=data.invoices||[];
+      const overdue=state.invoices.filter(x=>x.days_overdue>0),over90=state.invoices.filter(x=>x.aging_bucket==="over_90");
+      const currencies=Object.keys(data.totals_by_currency||{});
+      $("open-invoices").textContent=number(state.invoices.length);$("overdue-invoices").textContent=number(overdue.length);$("over-90-invoices").textContent=number(over90.length);$("currency-count").textContent=number(currencies.length);
+      const totals=Object.entries(data.totals_by_currency||{}).map(([currency,buckets])=>({currency,amount:Object.values(buckets).reduce((a,b)=>a+Number(b||0),0)}));
+      renderCurrencyCards("receivable-currency",totals.map(x=>({currency:x.currency,outstanding_minor:x.amount})),"outstanding_minor","مانده کل مطالبات باز");
+      renderInvoices();showState("finance-state","داده مالی به‌روز","good");
+    }catch(error){showState("finance-state","غیرقابل دسترس","warning");$("global-error").hidden=false;$("global-error").textContent=($("global-error").textContent+" | بخش مالی: "+error.message).trim();if(error.message.includes("دوباره وارد شوید"))logout();}
+  }
+  function renderProfitability(){
+    const data=state.profitability;if(!data)return;
+    const products=data.by_product||[],customers=data.by_customer||[];
+    $("profit-products").textContent=number(products.length);$("profit-customers").textContent=number(customers.length);
+    $("comparable-products").textContent=number(products.filter(x=>x.margin_comparable).length);
+    $("uncosted-products").textContent=number(products.filter(x=>!x.margin_comparable).length);
+    $("profit-method").textContent=(data.method||"")+" · "+(data.scope_note||"");
+    const body=$("profit-rows");body.replaceChildren();
+    if(!products.length){const tr=el("tr");const td=el("td","empty-state","هنوز فروش تحویل‌شده‌ای برای تحلیل سودآوری وجود ندارد.");td.colSpan=6;tr.append(td);body.append(tr);return;}
+    products.forEach(p=>{
+      const tr=el("tr");tr.append(el("td","",p.name),el("td","",number(p.quantity)),el("td","",amount(p.revenue_minor,p.currency)));
+      tr.append(el("td","",p.margin_comparable?amount(p.gross_profit_minor,p.currency):"—"));
+      tr.append(el("td","",p.margin_comparable&&p.gross_margin_bps!=null?number((p.gross_margin_bps/100).toFixed(2))+"٪":"—"));
+      tr.append(el("td",p.margin_comparable?"good-text":"warning-text",p.margin_comparable?"هزینه قابل مقایسه":"هزینه ناقص یا ارز متفاوت"));body.append(tr);
+    });
+  }
+  async function loadProfitability(){
+    try{state.profitability=await api("/business/finance/profitability");renderProfitability();showState("profit-state","داده سودآوری به‌روز","good");}
+    catch(error){showState("profit-state","غیرقابل دسترس","warning");$("global-error").hidden=false;$("global-error").textContent=($("global-error").textContent+" | سودآوری: "+error.message).trim();if(error.message.includes("دوباره وارد شوید"))logout();}
+  }
+  async function showOrder(orderId){
+    try{
+      const data=await api("/business/sales-orders/"+encodeURIComponent(orderId));$("detail-title").textContent="سفارش "+data.id;
+      const root=$("detail-content");root.replaceChildren();
+      root.append(el("p","muted","وضعیت: "+(labels[data.status]||data.status)+" · ارز: "+data.currency));
+      const table=el("table");const head=el("tr");["شناسه محصول","مقدار سفارش","تحویل‌شده","قیمت واحد خرد"].forEach(x=>head.append(el("th","",x)));table.append(head);
+      (data.lines||[]).forEach(line=>{const tr=el("tr");[line.product_id,number(line.ordered_quantity),number(line.fulfilled_quantity),number(line.unit_price_minor)].forEach(x=>tr.append(el("td","",String(x))));table.append(tr);});root.append(table);
+      root.append(el("p","tiny muted","سوابق تحویل: "+number((data.fulfillments||[]).length)+" ردیف بچ. مقادیر از ثبت عملیات انبار دریافت شده‌اند."));
+      $("detail-panel").hidden=false;$("detail-panel").scrollIntoView({behavior:"smooth",block:"start"});
+    }catch(error){$("global-error").hidden=false;$("global-error").textContent="جزئیات سفارش: "+error.message;}
+  }
+  async function showCustomer(customerId,name){
+    try{
+      const data=await api("/business/customers/"+encodeURIComponent(customerId)+"/statement");$("detail-title").textContent="صورت‌حساب مشتری · "+name;
+      const root=$("detail-content");root.replaceChildren();
+      const summary=Object.entries(data.totals_by_currency||{}).map(([currency,t])=>currency+": صورتحساب "+amount(t.invoiced_minor,currency)+" · وصول "+amount(t.paid_minor,currency)+" · مانده "+amount(t.outstanding_minor,currency)).join(" | ");
+      root.append(el("p","muted",summary||"صورت‌حسابی ثبت نشده است."));
+      const table=el("table");const head=el("tr");["فاکتور","وضعیت","کل خرد","پرداخت‌شده خرد","مانده خرد","سررسید"].forEach(x=>head.append(el("th","",x)));table.append(head);
+      (data.invoices||[]).forEach(i=>{const tr=el("tr");[i.invoice_number,i.status,number(i.subtotal_minor),number(i.paid_minor),number(i.outstanding_minor),i.due_date].forEach(x=>tr.append(el("td","",String(x))));table.append(tr);});root.append(table);
+      $("detail-panel").hidden=false;$("detail-panel").scrollIntoView({behavior:"smooth",block:"start"});
+    }catch(error){$("global-error").hidden=false;$("global-error").textContent="صورت‌حساب مشتری: "+error.message;}
+  }
+  async function loadDashboard(){
+    $("global-error").hidden=true;$("global-error").textContent="";$("refresh").disabled=true;
+    await Promise.all([loadSales(),loadFinance(),loadProfitability()]);
+    $("updated-at").textContent=new Date().toLocaleString("fa-IR");$("refresh").disabled=false;
+  }
+  $("login-form").addEventListener("submit",login);$("refresh").addEventListener("click",loadDashboard);$("logout").addEventListener("click",logout);
+  $("order-search").addEventListener("input",renderOrders);$("aging-filter").addEventListener("change",renderInvoices);
+  $("close-detail").addEventListener("click",()=>{$("detail-panel").hidden=true;});
+  if(state.token){setAuthenticated(true);loadDashboard();}else setAuthenticated(false);
+})();
