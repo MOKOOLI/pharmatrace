@@ -419,3 +419,58 @@ class SalesCore:
             "fulfillments": [{"id": r[0], "sales_order_line_id": r[1], "batch_id": r[2],
                               "quantity": r[3], "fulfilled_at": r[4]} for r in fulfillment_rows],
         }
+
+
+    def command_center(self, claims: dict, org_id: str) -> dict:
+        """Read-only tenant-scoped sales snapshot; revenue is fulfilled value, not cash collected."""
+        org_id = self._tenant(claims, org_id, "sales:read")
+        customer_counts = self.conn.execute(
+            """SELECT COUNT(*),SUM(CASE WHEN active=1 THEN 1 ELSE 0 END)
+               FROM customers WHERE org_id=?""", (org_id,)
+        ).fetchone()
+        status_rows = self.conn.execute(
+            """SELECT status,COUNT(*) FROM sales_orders
+               WHERE org_id=? GROUP BY status ORDER BY status""", (org_id,)
+        ).fetchall()
+        currency_rows = self.conn.execute(
+            """SELECT so.currency,
+                      COALESCE(SUM(sol.fulfilled_quantity*sol.unit_price_minor),0),
+                      COALESCE(SUM(sol.ordered_quantity*sol.unit_price_minor),0)
+               FROM sales_orders so
+               JOIN sales_order_lines sol
+                 ON sol.sales_order_id=so.id AND sol.org_id=so.org_id
+               WHERE so.org_id=? AND so.status!='cancelled'
+               GROUP BY so.currency ORDER BY so.currency""", (org_id,)
+        ).fetchall()
+        recent = self.conn.execute(
+            """SELECT so.id,c.id,c.legal_name,so.status,so.currency,so.created_at,
+                      COALESCE(SUM(sol.ordered_quantity*sol.unit_price_minor),0),
+                      COALESCE(SUM(sol.fulfilled_quantity*sol.unit_price_minor),0),
+                      COALESCE(SUM(sol.ordered_quantity),0),
+                      COALESCE(SUM(sol.fulfilled_quantity),0)
+               FROM sales_orders so
+               JOIN customers c ON c.id=so.customer_id AND c.org_id=so.org_id
+               LEFT JOIN sales_order_lines sol
+                 ON sol.sales_order_id=so.id AND sol.org_id=so.org_id
+               WHERE so.org_id=?
+               GROUP BY so.id,c.id,c.legal_name,so.status,so.currency,so.created_at
+               ORDER BY so.created_at DESC,so.id DESC LIMIT 50""", (org_id,)
+        ).fetchall()
+        return {
+            "customer_count": customer_counts[0] or 0,
+            "active_customer_count": customer_counts[1] or 0,
+            "order_count": sum(row[1] for row in status_rows),
+            "orders_by_status": {row[0]: row[1] for row in status_rows},
+            "sales_by_currency": [
+                {"currency": row[0], "fulfilled_revenue_minor": row[1],
+                 "ordered_value_minor": row[2]} for row in currency_rows
+            ],
+            "recent_orders": [
+                {"order_id": row[0], "customer_id": row[1], "customer_name": row[2],
+                 "status": row[3], "currency": row[4], "created_at": row[5],
+                 "ordered_value_minor": row[6], "fulfilled_revenue_minor": row[7],
+                 "ordered_units": row[8], "fulfilled_units": row[9]}
+                for row in recent
+            ],
+            "revenue_definition": "fulfilled units multiplied by sales-order line price; not invoices paid or cash collected",
+        }
