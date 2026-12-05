@@ -421,6 +421,23 @@ class SalesCore:
         }
 
 
+    def active_product_catalog(self, claims: dict, org_id: str) -> list[dict]:
+        """Return active organization products for authorized sales order entry."""
+        org_id = self._tenant(claims, org_id, "sales:manage")
+        rows = self.conn.execute(
+            """SELECT id,gtin,name,strength,dosage_form,manufacturer_name
+               FROM business_products
+               WHERE org_id=? AND active=1
+               ORDER BY name COLLATE NOCASE,id LIMIT 1000""",
+            (org_id,),
+        ).fetchall()
+        return [
+            {"product_id": row[0], "gtin": row[1], "name": row[2],
+             "strength": row[3], "dosage_form": row[4],
+             "manufacturer_name": row[5]}
+            for row in rows
+        ]
+
     def command_center(self, claims: dict, org_id: str) -> dict:
         """Read-only tenant-scoped sales snapshot; revenue is fulfilled value, not cash collected."""
         org_id = self._tenant(claims, org_id, "sales:read")
@@ -442,6 +459,11 @@ class SalesCore:
                WHERE so.org_id=? AND so.status!='cancelled'
                GROUP BY so.currency ORDER BY so.currency""", (org_id,)
         ).fetchall()
+        customer_rows = self.conn.execute(
+            """SELECT id,legal_name,customer_type,active
+               FROM customers WHERE org_id=? ORDER BY legal_name COLLATE NOCASE,id LIMIT 500""",
+            (org_id,),
+        ).fetchall()
         recent = self.conn.execute(
             """SELECT so.id,c.id,c.legal_name,so.status,so.currency,so.created_at,
                       COALESCE(SUM(sol.ordered_quantity*sol.unit_price_minor),0),
@@ -460,6 +482,11 @@ class SalesCore:
             "customer_count": customer_counts[0] or 0,
             "active_customer_count": customer_counts[1] or 0,
             "order_count": sum(row[1] for row in status_rows),
+            "customers": [
+                {"customer_id": row[0], "legal_name": row[1],
+                 "customer_type": row[2], "active": bool(row[3])}
+                for row in customer_rows
+            ],
             "orders_by_status": {row[0]: row[1] for row in status_rows},
             "sales_by_currency": [
                 {"currency": row[0], "fulfilled_revenue_minor": row[1],
