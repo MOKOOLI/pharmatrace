@@ -98,6 +98,24 @@
       const table=el("table");const head=el("tr");["شناسه محصول","مقدار سفارش","تحویل‌شده","قیمت واحد خرد"].forEach(x=>head.append(el("th","",x)));table.append(head);
       (data.lines||[]).forEach(line=>{const tr=el("tr");[line.product_id,number(line.ordered_quantity),number(line.fulfilled_quantity),number(line.unit_price_minor)].forEach(x=>tr.append(el("td","",String(x))));table.append(tr);});root.append(table);
       root.append(el("p","tiny muted","سوابق تحویل: "+number((data.fulfillments||[]).length)+" ردیف بچ. مقادیر از ثبت عملیات انبار دریافت شده‌اند."));
+      if(data.status==="fulfilled"){
+        const action=el("button","button primary","صدور فاکتور برای این سفارش");
+        action.type="button";
+        action.addEventListener("click",async()=>{
+          const invoiceNumber=window.prompt("شماره فاکتور را وارد کنید:");
+          if(!invoiceNumber||!invoiceNumber.trim())return;
+          if(!window.confirm("فاکتور برای سفارش تحویل‌شده "+orderId+" با شماره "+invoiceNumber.trim()+" صادر شود؟ این عملیات در سوابق مالی ثبت می‌شود."))return;
+          action.disabled=true;
+          try{
+            await api("/business/invoices",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({invoice_id:"INV-"+crypto.randomUUID().replaceAll("-",""),invoice_number:invoiceNumber.trim(),sales_order_id:orderId})});
+            action.textContent="فاکتور صادر شد";
+            await loadDashboard();
+            const invoice=state.invoices.find(x=>x.sales_order_id===orderId);
+            if(invoice)await showCustomer(invoice.customer_id,invoice.customer_name);
+          }catch(error){window.alert("صدور فاکتور انجام نشد: "+error.message);action.disabled=false;}
+        });
+        root.append(action);
+      }
       $("detail-panel").hidden=false;$("detail-panel").scrollIntoView({behavior:"smooth",block:"start"});
     }catch(error){$("global-error").hidden=false;$("global-error").textContent="جزئیات سفارش: "+error.message;}
   }
@@ -107,8 +125,48 @@
       const root=$("detail-content");root.replaceChildren();
       const summary=Object.entries(data.totals_by_currency||{}).map(([currency,t])=>currency+": صورتحساب "+amount(t.invoiced_minor,currency)+" · وصول "+amount(t.paid_minor,currency)+" · مانده "+amount(t.outstanding_minor,currency)).join(" | ");
       root.append(el("p","muted",summary||"صورت‌حسابی ثبت نشده است."));
-      const table=el("table");const head=el("tr");["فاکتور","وضعیت","کل خرد","پرداخت‌شده خرد","مانده خرد","سررسید"].forEach(x=>head.append(el("th","",x)));table.append(head);
-      (data.invoices||[]).forEach(i=>{const tr=el("tr");[i.invoice_number,i.status,number(i.subtotal_minor),number(i.paid_minor),number(i.outstanding_minor),i.due_date].forEach(x=>tr.append(el("td","",String(x))));table.append(tr);});root.append(table);
+      const credit=el("form","workflow-form");credit.append(el("h4","","تنظیم سقف اعتبار مشتری"));
+      const creditLimit=el("input");creditLimit.type="number";creditLimit.min="0";creditLimit.step="1";creditLimit.required=true;creditLimit.placeholder="سقف اعتبار به واحد خرد";
+      const terms=el("input");terms.type="number";terms.min="0";terms.max="365";terms.step="1";terms.required=true;terms.placeholder="مهلت پرداخت (روز)";
+      const currency=el("select");["EUR","USD","GBP","IRR","AED"].forEach(code=>{const option=el("option","",code);option.value=code;currency.append(option);});
+      const saveCredit=el("button","button secondary","ذخیره شرایط اعتبار");saveCredit.type="submit";
+      credit.append(creditLimit,terms,currency,saveCredit);
+      credit.addEventListener("submit",async event=>{
+        event.preventDefault();
+        if(!window.confirm("شرایط اعتبار این مشتری به‌روزرسانی شود؟ تغییر در دفترکل حسابرسی ثبت خواهد شد."))return;
+        saveCredit.disabled=true;
+        try{
+          const position=await api("/business/customers/"+encodeURIComponent(customerId)+"/credit-position");
+          currency.value=position.currency;
+          await api("/business/customers/"+encodeURIComponent(customerId)+"/credit-terms",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({credit_limit_minor:Number(creditLimit.value),payment_terms_days:Number(terms.value),currency:currency.value})});
+          window.alert("شرایط اعتبار با موفقیت ذخیره شد.");
+        }catch(error){window.alert("ذخیره شرایط اعتبار انجام نشد: "+error.message);}
+        finally{saveCredit.disabled=false;}
+      });
+      root.append(credit);
+      const table=el("table");const head=el("tr");["فاکتور","وضعیت","کل خرد","پرداخت‌شده خرد","مانده خرد","سررسید","عملیات"].forEach(x=>head.append(el("th","",x)));table.append(head);
+      (data.invoices||[]).forEach(i=>{
+        const tr=el("tr");[i.invoice_number,i.status,number(i.subtotal_minor),number(i.paid_minor),number(i.outstanding_minor),i.due_date].forEach(x=>tr.append(el("td","",String(x))));
+        const operation=el("td");
+        if(i.outstanding_minor>0&&["open","partially_paid"].includes(i.status)){
+          const pay=el("button","button subtle","ثبت دریافت وجه");pay.type="button";
+          pay.addEventListener("click",async()=>{
+            const raw=window.prompt("مبلغ دریافتی به واحد خرد "+i.currency+" را وارد کنید:",String(i.outstanding_minor));
+            if(raw===null)return;
+            if(!/^\\d+$/.test(raw)||Number(raw)<=0||Number(raw)>i.outstanding_minor){window.alert("مبلغ باید عدد صحیح مثبت و حداکثر برابر مانده فاکتور باشد.");return;}
+            const reference=window.prompt("شناسه/مرجع بانکی پرداخت را وارد کنید:");
+            if(!reference||!reference.trim())return;
+            if(!window.confirm("دریافت "+amount(Number(raw),i.currency)+" برای فاکتور "+i.invoice_number+" ثبت شود؟"))return;
+            pay.disabled=true;
+            try{
+              await api("/business/payments",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({payment_id:"PAY-"+crypto.randomUUID().replaceAll("-",""),invoice_id:i.invoice_id,amount_minor:Number(raw),payment_reference:reference.trim(),idempotency_key:"PAYKEY-"+crypto.randomUUID().replaceAll("-","")})});
+              await loadDashboard();await showCustomer(customerId,name);
+            }catch(error){window.alert("ثبت پرداخت انجام نشد: "+error.message);pay.disabled=false;}
+          });
+          operation.append(pay);
+        }else operation.textContent="—";
+        tr.append(operation);table.append(tr);
+      });root.append(table);
       $("detail-panel").hidden=false;$("detail-panel").scrollIntoView({behavior:"smooth",block:"start"});
     }catch(error){$("global-error").hidden=false;$("global-error").textContent="صورت‌حساب مشتری: "+error.message;}
   }
